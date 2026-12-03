@@ -1,14 +1,16 @@
 import type { InstalledPackage, OutdatedPackage, PackageManager } from "./types.ts";
-import { aiAgents } from "./ai-agents/index.ts";
+import { aiAgents, devTools } from "./ai-agents/index.ts";
 import { homebrew } from "./homebrew.ts";
 import { node } from "./node.ts";
 import { python } from "./python.ts";
+import { uv } from "./uv.ts";
+import { composer } from "./composer.ts";
 import { cargo } from "./cargo.ts";
 import { macos } from "./macos.ts";
 import { sanitizeLine } from "../utils/sanitize.ts";
 
 export function getAllDetectors(): PackageManager[] {
-  return [aiAgents, homebrew, node, python, cargo, macos];
+  return [aiAgents, devTools, homebrew, node, python, uv, composer, cargo, macos];
 }
 
 export async function detectInstalled(): Promise<PackageManager[]> {
@@ -33,7 +35,7 @@ export function findByName(name: string): PackageManager | undefined {
   return getAllDetectors().find((pm) => matchesManager(pm, name));
 }
 
-const CLAIM_KEYS: Record<string, string> = { homebrew: "Homebrew", node: "Node" };
+const CLAIM_KEYS: Record<string, string> = { homebrew: "Homebrew", node: "Node", uv: "uv", composer: "Composer" };
 
 function claimedNames(managers: PackageManager[]): Map<string, Set<string>> {
   const claimed = new Map<string, Set<string>>();
@@ -101,6 +103,43 @@ export function scanOutdated(managers: PackageManager[], onProgress?: () => void
   return scan(managers, (manager) => manager.listOutdated(), cleanOutdated, onProgress);
 }
 
+/**
+ * Détection et recherche de mises à jour enchaînées par gestionnaire : un gestionnaire rapide
+ * n'attend plus la détection du plus lent avant de commencer à interroger son registre.
+ */
+export async function detectAndScanOutdated(
+  onDetected?: (manager: PackageManager) => void,
+  onProgress?: () => void,
+): Promise<ScanResult<OutdatedPackage>[]> {
+  const all = getAllDetectors();
+  const results = await Promise.all(all.map(async (manager): Promise<ScanResult<OutdatedPackage> | null> => {
+    let found = false;
+    try {
+      found = await manager.detect();
+    } catch {
+      found = false;
+    }
+    if (!found) {
+      onProgress?.();
+      return null;
+    }
+    onDetected?.(manager);
+    try {
+      return { manager, items: (await manager.listOutdated()).map(cleanOutdated) };
+    } catch (error) {
+      return { manager, items: [], error: sanitizeLine(String(error)) };
+    } finally {
+      onProgress?.();
+    }
+  }));
+  const found = results.filter((result): result is ScanResult<OutdatedPackage> => result !== null);
+  const claimed = claimedNames(found.map((result) => result.manager));
+  return found.map((result) => ({
+    ...result,
+    items: result.items.filter((item) => !isClaimed(claimed, result.manager, item.name)),
+  }));
+}
+
 export function scanInstalled(managers: PackageManager[], onProgress?: () => void) {
   return scan<InstalledPackage>(
     managers,
@@ -116,4 +155,4 @@ export function scanInstalled(managers: PackageManager[], onProgress?: () => voi
   );
 }
 
-export { aiAgents, homebrew, node, python, cargo, macos };
+export { aiAgents, devTools, homebrew, node, python, uv, composer, cargo, macos };

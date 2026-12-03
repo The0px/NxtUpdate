@@ -212,3 +212,40 @@ describe("agent identity", () => {
     expect(goose?.unverified).toBe(true);
   });
 });
+
+describe("Cua Driver", () => {
+  test("checks with the driver's own updater and applies it without the interactive installer steps", async () => {
+    const root = mkdtempSync(join(tmpdir(), "nxtupdate-cua-"));
+    try {
+      const macos = join(root, "CuaDriver.app/Contents/MacOS");
+      mkdirSync(macos, { recursive: true });
+      const real = join(macos, "cua-driver");
+      writeFileSync(real, `#!/bin/sh
+case "$1" in
+  --version) echo "cua-driver 0.61.2" ;;
+  check-update) [ "$3" = "--no-cache" ] && echo '{"latest_version":"0.62.0","update_available":true,"error":null}' ;;
+  update) echo "args=$2 connect=$CUA_DRIVER_NO_CONNECT test=$CUA_DRIVER_NO_TEST" ;;
+esac
+`);
+      chmodSync(real, 0o755);
+      const link = join(root, "cua-driver");
+      symlinkSync(real, link);
+
+      const manager = createAiAgentsManager({ which: (bin) => bin === "cua-driver" ? link : null });
+      const [driver] = await manager.agents();
+      expect(driver?.definition.id).toBe("cua-driver");
+      expect(driver?.unverified).toBe(false);
+      expect(updateCommand(driver!)).toEqual([link, "update", "--apply"]);
+
+      expect(await manager.listOutdated()).toEqual([
+        expect.objectContaining({ name: "Cua Driver", current: "0.61.2", latest: "0.62.0", method: "native" }),
+      ]);
+
+      const result = await manager.update(false, ["Cua Driver"]);
+      expect(result.success).toBe(true);
+      expect(result.output).toBe("args=--apply connect=1 test=1");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

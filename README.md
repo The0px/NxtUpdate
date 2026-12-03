@@ -31,8 +31,10 @@ AI agents get their own category, shown above every other manager. NxtUpdate res
 |---|---|---|
 | Native installer (curl) | vendor directory (`~/.local/share/claude`, `~/.grok`…) | the agent's own updater (`claude update`, `cursor-agent update`, `grok update`…) |
 | Homebrew | `Caskroom/` or `Cellar/` | `brew upgrade [--cask] <name>` |
-| npm / bun / pnpm / yarn | global `node_modules/` | `<pm> install -g <package>@latest` |
+| npm / bun / pnpm / yarn | global `node_modules/` | `<pm> install -g <package>@latest`, with the npm or bun of the prefix that holds the package (nvm, Homebrew, custom prefix, `BUN_INSTALL`) |
+| Volta | `~/.volta/tools/image/packages/` | `volta install <package>@latest` |
 | uv / pipx | `uv/tools/` or `pipx/venvs/` | `uv tool upgrade <name>` / `pipx upgrade <name>` |
+| Composer (global) | `~/.composer/vendor/` or `~/.config/composer/vendor/` | `composer global require <package>` |
 
 | Agent | Command | Latest version from |
 |---|---|---|
@@ -43,17 +45,30 @@ AI agents get their own category, shown above every other manager. NxtUpdate res
 | Cursor CLI | `cursor-agent` | Cursor install manifest (read as text, never executed) |
 | OpenCode | `opencode` | npm `@opencode/cli` |
 | GitHub Copilot CLI | `copilot` | npm `@github/copilot` |
-| Amp | `amp` | npm `@sourcegraph/amp` |
+| Amp | `amp` | npm `@ampcode/cli` (formerly `@sourcegraph/amp`) |
 | Grok Build | `grok` | npm `@xai-official/grok` |
 | Factory Droid | `droid` | npm `droid` |
 | Goose | `goose` | GitHub releases |
 | Qwen Code, Crush, Auggie, Cline, Kilo Code | `qwen`, `crush`, `auggie`, `cline`, `kilocode` | npm |
-| Aider, Kimi CLI | `aider`, `kimi` | PyPI |
+| Continue CLI, Letta Code, Jules, iFlow CLI, CodeBuddy Code, Pi, Forge Code | `cn`, `letta`, `jules`, `iflow`, `codebuddy`, `pi`, `forge` | npm |
+| Aider, Kimi CLI, OpenHands CLI, gptme, LLM | `aider`, `kimi`, `openhands`, `gptme`, `llm` | PyPI |
+| Cua Driver | `cua-driver` | `cua-driver check-update` (official check, follows the stable/nightly channel); updated with `cua-driver update --apply` |
 | Kiro CLI | `kiro-cli` | detected only (no documented updater) |
+
+### Dev tools
+
+| Tool | Command | Latest version from | Update |
+|---|---|---|---|
+| Laravel CLI (new, standalone) | `laravel` in `~/.laravel/bin` | GitHub `laravel/cli-releases` | reruns the official `https://laravel.com/install.sh` (what `laravel` itself does when it offers an update) |
+| Laravel installer (Composer) | `laravel` from `laravel/installer` | Packagist | `composer global require laravel/installer` |
+| Laravel Cloud CLI | `cloud` from `laravel/cloud-cli` | Packagist | `composer global require laravel/cloud-cli` |
+
+A `laravel` binary anywhere else (Herd, custom folder) is listed but never updated by NxtUpdate.
 
 Safety rules:
 
-- NxtUpdate never pipes a downloaded script into a shell; it only runs package managers or each vendor's own updater, by absolute path.
+- NxtUpdate runs package managers or each vendor's own updater, by absolute path. The only downloaded script is the official Laravel CLI installer: fetched over HTTPS only (redirects to HTTP are refused), saved to a private temporary file, and run only for a Laravel CLI found in `~/.laravel/bin`. The script pins the release and checks its SHA-256 checksums.
+- Commands shown in a shared name (`pi`, `forge`, `cn`, `llm`, `agent`) are attributed to an AI tool only when the install path proves it.
 - A binary installed by a package manager is attributed to an agent only when the package name matches, so an unrelated `goose` or `droid` is left alone.
 - An agent whose latest version or identity cannot be verified is listed but left unselected, and `nxtupdate update` skips it.
 - A world-writable native binary is never executed.
@@ -61,8 +76,9 @@ Safety rules:
 Uninstall (TUI → **Uninstall**, AI agents listed first):
 
 - Package-manager installs use that manager's own command (`npm uninstall -g`, `brew uninstall --cask`, `uv tool uninstall`, `pipx uninstall`…).
-- Native installs are removed only when the vendor documents how: Claude Code removes `~/.local/bin/claude` and `~/.local/share/claude` (your `~/.claude` settings stay), OpenCode runs `opencode uninstall --force --keep-config --keep-data`.
-- Other native installs (Cursor, Copilot, Amp, Grok, Droid, Goose, Kiro…) are shown but cannot be selected: remove them with the vendor's instructions.
+- Native installs are removed only when the vendor documents how: Claude Code removes `~/.local/bin/claude` and `~/.local/share/claude` (your `~/.claude` settings stay), Cursor removes `~/.local/share/cursor-agent` and its `cursor-agent`/`agent` links (a link that points to another tool is kept), the Laravel CLI removes `~/.laravel/bin/laravel` and its install receipt (`env.sh`, loaded by your shell profile, stays), OpenCode runs `opencode uninstall --force --keep-config --keep-data`.
+- Other native installs (Copilot, Amp, Grok, Droid, Goose, Cua Driver, Kiro…) are shown but cannot be selected: remove them with the vendor's instructions.
+- Homebrew casks are removed with `brew uninstall --cask`, Node packages with the manager that installed them (`bun remove -g` for bun globals), Composer packages with `composer global remove`.
 - Removal paths must resolve inside your home folder and contain the detected binary; symlinked folders are never followed. The confirmation screen shows the exact command or paths, and `--dry-run` changes nothing.
 
 ## Supported Package Managers
@@ -70,10 +86,16 @@ Uninstall (TUI → **Uninstall**, AI agents listed first):
 | Manager | Icon | Command | Notes |
 |---|---|---|---|
 | Homebrew | 🍺 | `brew` | Formulae + Casks |
-| Node.js | 📦 | `npm` / `pnpm` / `yarn` / `bun` | Auto-selects active PM |
+| Node.js | 📦 | `npm` / `pnpm` / `yarn` / `bun` | Lists the globals of every installed manager and updates or removes each package with the manager that installed it; latest versions come from the npm registry in parallel |
 | Python | 🐍 | `pip3` / `pip` | Skips virtualenvs and externally managed environments |
+| uv | ⚡ | `uv` | Tools from `uv tool install` (`uv tool upgrade`), and uv itself with `uv self update` when installed with the standalone installer |
+| Composer | 🎼 | `composer` | Global packages (`composer global`), upgraded to the latest stable version |
 | Rust / Cargo | 🦀 | `cargo` | Requires `cargo-install-update` |
-| macOS System | 🍎 | `softwareupdate` | Runs with sudo |
+| macOS System | 🍎 | `softwareupdate` | Lists the result of macOS's own daily check (`--no-scan`, instant); installing runs a full scan, with sudo |
+
+### Updating NxtUpdate itself
+
+When a new NxtUpdate version is out, the TUI shows **Update NxtUpdate** (`n`) and the CLI commands ask before installing it. NxtUpdate updates itself with the manager that installed it (`bun add -g`, `npm install -g` from the same prefix, `pnpm`, `yarn`, `volta`, `brew`). `nxtupdate update --yes` installs it without asking; a source checkout or a compiled binary only gets a notice.
 
 ---
 
@@ -145,7 +167,7 @@ nxtupdate tui
 
 | Flag | Description |
 |---|---|
-| `--only <manager>` | Target one manager: `ai`, `brew`, `node`, `pip3`, `cargo`, `softwareupdate` |
+| `--only <manager>` | Target one manager: `ai`, `tools`, `brew`, `node`, `pip3`, `uv`, `composer`, `cargo`, `softwareupdate` |
 | `-d, --dry-run` | Show what would be updated, make no changes |
 | `--no-sudo` | Skip updates that require sudo (macOS system) |
 | `-v, --verbose` | Show live updater output |

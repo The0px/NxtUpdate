@@ -2,7 +2,7 @@ import { checkbox } from "@inquirer/prompts";
 import { scanOutdated } from "../detectors/index.ts";
 import { fetchPaths } from "../utils/paths.ts";
 import { logger } from "../ui/logger.ts";
-import { showUpdateNotice } from "../ui/banner.ts";
+import { offerSelfUpdate } from "../ui/banner.ts";
 import { glyphs, managerIcon, paint } from "../ui/theme.ts";
 import { checkForUpdate } from "../utils/version.ts";
 import { resolveManagers } from "./select.ts";
@@ -77,5 +77,5 @@ export async function listCommand(options: CliOptions = {}) {
   }
 
   const updateInfo = await updateInfoPromise;
-  if (updateInfo?.hasUpdate) showUpdateNotice(updateInfo);
+  await offerSelfUpdate(updateInfo, { interactive: !options.yes && Boolean(process.stdin.isTTY) });
 }

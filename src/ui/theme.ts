@@ -85,16 +85,16 @@ const SHARED = {
 const GLYPHS: Record<IconSet, Glyphs> = {
   emoji: {
     ...SHARED,
-    managers: { ai: "✦", brew: "🍺", node: "📦", pip3: "🐍", cargo: "🦀", softwareupdate: "🍎" },
+    managers: { ai: "✦", brew: "🍺", node: "📦", pip3: "🐍", uv: "⚡", composer: "🎼", tools: "⚒", cargo: "🦀", softwareupdate: "🍎" },
     update: "↑", uninstall: "−", list: "≡", app: "◇", quit: "⏻",
   },
   nerd: {
     ...SHARED,
-    managers: { ai: "\u{F06A9}", brew: "\u{F0FC}", node: "\u{E718}", pip3: "\u{E73C}", cargo: "\u{E7A8}", softwareupdate: "\u{F179}" },
+    managers: { ai: "\u{F06A9}", brew: "\u{F0FC}", node: "\u{E718}", pip3: "\u{E73C}", uv: "\u{E73C}", composer: "\u{E783}", tools: "\u{F0AD}", cargo: "\u{E7A8}", softwareupdate: "\u{F179}" },
     update: "\u{F0552}", uninstall: "\u{F0A7A}", list: "\u{F0279}", app: "\u{F0D7C}", quit: "\u{F0425}",
   },
   ascii: {
-    managers: { ai: "AI", brew: "BR", node: "JS", pip3: "PY", cargo: "RS", softwareupdate: "OS" },
+    managers: { ai: "AI", brew: "BR", node: "JS", pip3: "PY", uv: "UV", composer: "PHP", tools: "DEV", cargo: "RS", softwareupdate: "OS" },
     ok: "v", fail: "x", pending: "o", running: "*", warn: "!", skip: "-", arrow: "->", pointer: ">",
     checked: "[x]", unchecked: "[ ]", partial: "[~]", expanded: "v", collapsed: ">",
     update: "^", uninstall: "-", list: "=", app: "#", quit: "q",

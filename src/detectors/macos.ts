@@ -28,7 +28,9 @@ export const macos: PackageManager = {
   },
 
   async listOutdated(): Promise<OutdatedPackage[]> {
-    const result = await exec([SOFTWAREUPDATE, "--list"]);
+    // `--no-scan` lit le dernier contrôle fait par macOS (quotidien) : quelques dixièmes de seconde au lieu d'un scan réseau.
+    // L'installation, elle, refait un scan complet.
+    const result = await exec([SOFTWAREUPDATE, "--list", "--no-scan"], { timeout: 60_000 });
     const output = result.stdout + "\n" + result.stderr;
     const updates: OutdatedPackage[] = [];
     const labelRegex = /\*\s+Label:\s*(.+)/g;

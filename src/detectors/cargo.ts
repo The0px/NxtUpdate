@@ -14,7 +14,7 @@ export const cargo: PackageManager = {
 
   async listOutdated(): Promise<OutdatedPackage[]> {
     if (!isInstalled("cargo-install-update")) return [];
-    const result = await exec(["cargo", "install-update", "--list"]);
+    const result = await exec(["cargo", "install-update", "--list"], { timeout: 120_000 });
     if (result.exitCode !== 0 || !result.stdout) return [];
     return result.stdout.split("\n").filter(l => l.includes("->")).map(line => {
       const parts = line.trim().split(/\s+/);
@@ -23,7 +23,7 @@ export const cargo: PackageManager = {
   },
 
   async listInstalled(): Promise<InstalledPackage[]> {
-    const result = await exec(["cargo", "install", "--list"]);
+    const result = await exec(["cargo", "install", "--list"], { timeout: 120_000 });
     if (result.exitCode !== 0 || !result.stdout) return [];
     return result.stdout.split("\n").filter(l => l.trim() && l.startsWith("  ")).map(line => {
       const match = line.trim().match(/^(\S+)\s+v([\d.]+)/);

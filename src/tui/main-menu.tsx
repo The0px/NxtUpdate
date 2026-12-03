@@ -24,9 +24,13 @@ interface Props {
   onUninstall: () => void;
   onViewList: () => void;
   onViewMoleTip: () => void;
+  /** Présent seulement quand une nouvelle version de NxtUpdate peut être installée automatiquement. */
+  onUpdateSelf?: () => void;
+  /** Commande qui sera lancée, affichée dans l'aide de l'action. */
+  selfUpdateCommand?: string;
 }
 
-export type MenuAction = "update" | "agents" | "uninstall" | "mole-tip" | "list" | "quit";
+export type MenuAction = "update" | "agents" | "self" | "uninstall" | "mole-tip" | "list" | "quit";
 
 export function isMenuActionDisabled(
   action: MenuAction | undefined,
@@ -43,6 +47,7 @@ type IconKey = "update" | "uninstall" | "list" | "app" | "quit" | "ai";
 const menuItems: { label: string; action: MenuAction; icon: IconKey; hint: string; key: string }[] = [
   { label: "Update everything",    action: "update",    icon: "update",    hint: "Select and update outdated agents and packages", key: "u" },
   { label: "Update AI agents",     action: "agents",    icon: "ai",        hint: "Claude, Codex, Cursor, Vibe and more", key: "i" },
+  { label: "Update NxtUpdate",     action: "self",      icon: "update",    hint: "Install the new NxtUpdate version", key: "n" },
   { label: "Uninstall",            action: "uninstall", icon: "uninstall", hint: "Remove AI agents or packages after review", key: "x" },
   { label: "View outdated list",   action: "list",      icon: "list",      hint: "Browse every outdated package", key: "l" },
   { label: "Mole for macOS apps",  action: "mole-tip",  icon: "app",       hint: "Open Mole CLI instructions and application link", key: "m" },
@@ -60,7 +65,12 @@ export function MainMenu({
   onUninstall,
   onViewList,
   onViewMoleTip,
+  onUpdateSelf,
+  selfUpdateCommand,
 }: Props) {
+  const items = menuItems
+    .filter((item) => item.action !== "self" || onUpdateSelf)
+    .map((item) => item.action === "self" && selfUpdateCommand ? { ...item, hint: `Runs ${selfUpdateCommand}` } : item);
   const g = glyphs();
   const { exit } = useApp();
   const { columns, rows } = useTerminalSize();
@@ -75,12 +85,12 @@ export function MainMenu({
   const packageManagers = withOutdated.filter((manager) => manager.manager.category !== "ai");
 
   const isDisabled = (index: number) =>
-    isMenuActionDisabled(menuItems[index]?.action, totalOutdated, agentsOutdated)
-    || (menuItems[index]?.action === "agents" && !onUpdateAgents);
+    isMenuActionDisabled(items[index]?.action, totalOutdated, agentsOutdated)
+    || (items[index]?.action === "agents" && !onUpdateAgents);
 
   const moveSelection = (direction: -1 | 1) => {
-    for (let step = 1; step <= menuItems.length; step++) {
-      const next = (selected + direction * step + menuItems.length) % menuItems.length;
+    for (let step = 1; step <= items.length; step++) {
+      const next = (selected + direction * step + items.length) % items.length;
       if (!isDisabled(next)) {
         onSelectionChange(next);
         return;
@@ -90,9 +100,10 @@ export function MainMenu({
 
   const doSelect = (index: number) => {
     if (isDisabled(index)) return;
-    switch (menuItems[index]!.action) {
+    switch (items[index]!.action) {
       case "update":    onStartUpdate(); break;
       case "agents":    onUpdateAgents?.(); break;
+      case "self":      onUpdateSelf?.(); break;
       case "uninstall": onUninstall(); break;
       case "mole-tip":  onViewMoleTip(); break;
       case "list":      onViewList(); break;
@@ -102,7 +113,7 @@ export function MainMenu({
 
   useEffect(() => {
     if (isDisabled(selected)) {
-      const firstAvailable = menuItems.findIndex((_, index) => !isDisabled(index));
+      const firstAvailable = items.findIndex((_, index) => !isDisabled(index));
       if (firstAvailable >= 0) onSelectionChange(firstAvailable);
     }
   }, [totalOutdated, agentsOutdated, selected]);
@@ -111,7 +122,7 @@ export function MainMenu({
     if (key.upArrow || input === "k") return moveSelection(-1);
     if (key.downArrow || input === "j") return moveSelection(1);
     if (key.return || key.rightArrow) return doSelect(selected);
-    const byKey = menuItems.findIndex((item) => item.key === input);
+    const byKey = items.findIndex((item) => item.key === input);
     if (byKey >= 0 && !isDisabled(byKey)) {
       onSelectionChange(byKey);
       doSelect(byKey);
@@ -121,11 +132,11 @@ export function MainMenu({
   const agentPreview = agents?.outdated.slice(0, compact ? 2 : 4) ?? [];
   const previewManagers = packageManagers.slice(0, compact ? 2 : Math.max(3, rows - 22));
   const iconFor = (icon: IconKey) => icon === "ai" ? g.managers.ai! : g[icon];
-  const revealed = useReveal(menuItems.length);
+  const revealed = useReveal(items.length);
 
   const actions = (
     <Box flexDirection="column" width={compact ? "100%" : 34} flexShrink={0}>
-      {menuItems.slice(0, revealed).map((item, index) => {
+      {items.slice(0, revealed).map((item, index) => {
         const active = index === selected;
         const disabled = isDisabled(index);
         const color = disabled ? colors.textMuted : active ? colors.accent : colors.text;
@@ -149,7 +160,7 @@ export function MainMenu({
         );
       })}
       <Box marginTop={1} marginLeft={2}>
-        <Text color={colors.textMuted} wrap="wrap">{menuItems[selected]?.hint ?? ""}</Text>
+        <Text color={colors.textMuted} wrap="wrap">{items[selected]?.hint ?? ""}</Text>
       </Box>
     </Box>
   );
@@ -232,7 +243,7 @@ export function MainMenu({
         <Box marginBottom={1}>
           <Text>
             <Text color={colors.warning}>{g.warn} NxtUpdate v{updateInfo.latest} is available</Text>
-            <Text color={colors.textMuted}> (v{updateInfo.current}){compact ? "" : " · npm i -g nxtupdate"}</Text>
+            <Text color={colors.textMuted}> (v{updateInfo.current}){compact ? "" : onUpdateSelf ? " · press n to update" : " · update it with the tool you installed it with"}</Text>
           </Text>
         </Box>
       )}
@@ -247,7 +258,7 @@ export function MainMenu({
         hints={[
           { keys: "enter", label: "select", onPress: () => doSelect(selected) },
           { keys: "↑↓", label: "move" },
-          { keys: "u i x l m", label: "shortcuts" },
+          { keys: onUpdateSelf ? "u i n x l m" : "u i x l m", label: "shortcuts" },
           { keys: "q", label: "quit", onPress: exit },
         ]}
       />

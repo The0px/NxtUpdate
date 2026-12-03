@@ -1,7 +1,8 @@
 export type InstallMethod =
   | { kind: "brew-cask"; name: string }
   | { kind: "brew-formula"; name: string }
-  | { kind: "npm" | "bun" | "pnpm" | "yarn"; name: string }
+  | { kind: "npm" | "bun" | "pnpm" | "yarn" | "volta"; name: string }
+  | { kind: "composer"; name: string }
   | { kind: "uv"; name: string }
   | { kind: "pipx"; name: string }
   | { kind: "native" };
@@ -13,6 +14,8 @@ export const METHOD_LABEL: Record<InstallMethod["kind"], string> = {
   bun: "bun",
   pnpm: "pnpm",
   yarn: "yarn",
+  volta: "volta",
+  composer: "composer",
   uv: "uv",
   pipx: "pipx",
   native: "native",
@@ -34,6 +37,13 @@ export function resolveInstallMethod(realPath: string): InstallMethod {
   if (uv?.[1]) return { kind: "uv", name: uv[1] };
   const pipx = path.match(new RegExp(`/pipx/venvs/(${SEGMENT})/`));
   if (pipx?.[1]) return { kind: "pipx", name: pipx[1] };
+
+  // Volta garde chaque outil dans son propre node_modules : seul `volta install` le met à jour proprement.
+  const volta = path.match(new RegExp(`/\\.volta/tools/image/packages/((?:@${SEGMENT}/)?${SEGMENT})/`));
+  if (volta?.[1]) return { kind: "volta", name: volta[1] };
+
+  const composer = path.match(new RegExp(`/(?:\\.composer|composer|herd-lite)/vendor/(${SEGMENT}/${SEGMENT})/`));
+  if (composer?.[1] && !composer[1].startsWith("bin/")) return { kind: "composer", name: composer[1] };
 
   const modules = [...path.matchAll(new RegExp(`/node_modules/((?:@${SEGMENT}/)?${SEGMENT})`, "g"))];
   const pkg = modules.at(-1)?.[1];

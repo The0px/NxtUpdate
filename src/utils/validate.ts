@@ -1,10 +1,12 @@
-export type PackageKind = "npm" | "pypi" | "brew" | "cargo" | "softwareupdate";
+export type PackageKind = "npm" | "pypi" | "brew" | "cargo" | "composer" | "softwareupdate";
 
 const PATTERNS: Record<PackageKind, RegExp> = {
   npm: /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i,
   pypi: /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[A-Za-z0-9,._-]+\])?$/,
   brew: /^[A-Za-z0-9@+_.-]+(?:\/[A-Za-z0-9@+_.-]+){0,2}$/,
   cargo: /^[A-Za-z0-9_-]+$/,
+  // Format imposé par Packagist : « vendeur/paquet » en minuscules.
+  composer: /^[a-z0-9](?:[_.-]?[a-z0-9]+)*\/[a-z0-9](?:(?:[_.]|-{1,2})?[a-z0-9]+)*$/,
   softwareupdate: /^[^\u0000-\u001F\u007F]+$/,
 };
 

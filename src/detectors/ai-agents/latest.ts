@@ -7,14 +7,16 @@ import { extractVersion, isSafePackageName, isSafeVersion } from "../../utils/va
 const FETCH_TIMEOUT = 5_000;
 const MAX_BODY = 8 * 1024 * 1024;
 
-async function fetchText(url: string, accept = "application/json"): Promise<string | null> {
+export async function fetchText(url: string, accept = "application/json"): Promise<string | null> {
+  if (!url.startsWith("https://")) return null;
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(FETCH_TIMEOUT),
       redirect: "follow",
       headers: { "User-Agent": `nxtupdate/${VERSION}`, Accept: accept },
     });
-    if (!response.ok) return null;
+    // Une redirection vers http:// rendrait la réponse modifiable en chemin.
+    if (!response.ok || !response.url.startsWith("https://")) return null;
     const length = Number(response.headers.get("content-length") ?? 0);
     if (length > MAX_BODY) return null;
     const text = await response.text();
@@ -67,30 +69,84 @@ export async function cursorLatest(): Promise<string | null> {
   return script?.match(CURSOR_BUILD)?.[1] ?? null;
 }
 
-async function brewLatest(name: string, cask: boolean): Promise<string | null> {
-  if (!isSafePackageName("brew", name)) return null;
-  const result = await exec(["brew", "info", "--json=v2", cask ? "--cask" : "--formula", name], { timeout: 30_000 });
-  if (result.exitCode !== 0) return null;
+/** Version proposée par la vérification officielle de Cua Driver ; `--no-cache` évite son cache de 20 h. */
+export async function cuaDriverLatest(binPath: string | undefined): Promise<string | null> {
+  if (!binPath) return null;
+  const result = await exec([binPath, "check-update", "--json", "--no-cache"], { timeout: 30_000 });
+  // Le code de sortie n'est pas documenté quand une mise à jour existe : seul le JSON fait foi.
   try {
-    const data = JSON.parse(result.stdout) as {
-      formulae?: { versions?: { stable?: unknown } }[];
-      casks?: { version?: unknown }[];
-    };
-    const raw = cask ? data.casks?.[0]?.version : data.formulae?.[0]?.versions?.stable;
-    return typeof raw === "string" ? extractVersion(raw.split(",")[0] ?? "") : null;
+    const data = JSON.parse(result.stdout) as { latest_version?: unknown; error?: unknown };
+    return data.error ? null : safe(data.latest_version);
   } catch {
     return null;
   }
 }
 
-export async function fetchLatestVersion(method: InstallMethod, source?: LatestSource): Promise<string | null> {
+const STABLE = /^v?\d+(?:\.\d+){1,3}$/;
+
+/** Dernière version stable publiée sur Packagist (le fichier p2 ne liste que les versions taguées, la plus récente d'abord). */
+export async function packagistLatest(name: string): Promise<string | null> {
+  if (!isSafePackageName("composer", name)) return null;
+  const data = await fetchJson<{ packages?: Record<string, { version?: unknown }[]> }>(`https://repo.packagist.org/p2/${name}.json`);
+  const versions = data?.packages?.[name] ?? [];
+  const stable = versions.find((entry) => typeof entry.version === "string" && STABLE.test(entry.version));
+  return safe(stable?.version);
+}
+
+const BREW_ENV = { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1" };
+const brewBatches = new Map<boolean, Map<string, ((version: string | null) => void)[]>>();
+
+/** Regroupe les demandes faites dans le même tour en un seul `brew info` : chaque appel coûte environ une seconde. */
+function brewLatest(name: string, cask: boolean): Promise<string | null> {
+  if (!isSafePackageName("brew", name)) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let batch = brewBatches.get(cask);
+    if (!batch) {
+      batch = new Map();
+      brewBatches.set(cask, batch);
+      setTimeout(() => {
+        brewBatches.delete(cask);
+        void flushBrew([...batch!.entries()], cask);
+      }, 0);
+    }
+    batch.set(name, [...(batch.get(name) ?? []), resolve]);
+  });
+}
+
+async function flushBrew(entries: [string, ((version: string | null) => void)[]][], cask: boolean): Promise<void> {
+  const versions = new Map<string, string | null>();
+  try {
+    const names = entries.map(([name]) => name);
+    const result = await exec(["brew", "info", "--json=v2", cask ? "--cask" : "--formula", ...names], { timeout: 30_000, env: BREW_ENV });
+    if (result.exitCode === 0) {
+      const data = JSON.parse(result.stdout) as {
+        formulae?: { name?: unknown; versions?: { stable?: unknown } }[];
+        casks?: { token?: unknown; version?: unknown }[];
+      };
+      const rows = cask
+        ? (data.casks ?? []).map((item) => [item.token, item.version] as const)
+        : (data.formulae ?? []).map((item) => [item.name, item.versions?.stable] as const);
+      for (const [name, raw] of rows) {
+        if (typeof name === "string" && typeof raw === "string") versions.set(name, extractVersion(raw.split(",")[0] ?? ""));
+      }
+    }
+  } catch {
+    // Version inconnue : l'agent reste listé comme non vérifié.
+  }
+  for (const [name, resolvers] of entries) for (const resolve of resolvers) resolve(versions.get(name) ?? null);
+}
+
+/** `binPath` n'est exécuté que pour une installation native dont la source est le binaire lui-même. */
+export async function fetchLatestVersion(method: InstallMethod, source?: LatestSource, binPath?: string): Promise<string | null> {
   switch (method.kind) {
     case "brew-cask": return brewLatest(method.name, true);
     case "brew-formula": return brewLatest(method.name, false);
     case "npm":
     case "bun":
     case "pnpm":
-    case "yarn": return npmLatest(method.name);
+    case "yarn":
+    case "volta": return npmLatest(method.name);
+    case "composer": return packagistLatest(method.name);
     case "uv":
     case "pipx": return pypiLatest(method.name);
     case "native": break;
@@ -99,7 +155,9 @@ export async function fetchLatestVersion(method: InstallMethod, source?: LatestS
     case "npm": return npmLatest(source.package);
     case "pypi": return pypiLatest(source.package);
     case "github": return githubLatest(source.repo);
+    case "packagist": return packagistLatest(source.package);
     case "cursor": return cursorLatest();
+    case "cua-driver": return cuaDriverLatest(binPath);
     default: return null;
   }
 }
