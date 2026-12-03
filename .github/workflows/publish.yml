@@ -1,4 +1,4 @@
-name: Publish to npm
+name: Publish to npm and GitHub
 
 on:
   push:
@@ -9,7 +9,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write  # Required to create the GitHub Release
       id-token: write  # Required for OIDC (Trusted Publisher)
 
     env:
@@ -35,3 +35,15 @@ jobs:
 
       - name: Publish to npm
         run: npm publish --provenance --access public
+
+      # After npm, so a failed publish never leaves a release without its package.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
