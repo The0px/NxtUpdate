@@ -51,7 +51,7 @@ export interface PackageManager {
 }
 
 export interface ClaimedPackage {
-  manager: "homebrew" | "node";
+  manager: "homebrew" | "node" | "uv" | "composer";
   name: string;
 }
 

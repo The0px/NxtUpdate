@@ -75,7 +75,7 @@ export function createPythonManager({
     async listOutdated(): Promise<OutdatedPackage[]> {
       const pip = findPip();
       if (!pip || await isExternallyManaged(pip)) return [];
-      const result = await execute([pip, "list", "--outdated", "--format=json"]);
+      const result = await execute([pip, "list", "--outdated", "--format=json"], { timeout: 120_000 });
       if (result.exitCode !== 0 || !result.stdout) return [];
       try {
         const data = JSON.parse(result.stdout);
@@ -86,7 +86,7 @@ export function createPythonManager({
     async listInstalled(): Promise<InstalledPackage[]> {
       const pip = findPip();
       if (!pip || await isExternallyManaged(pip)) return [];
-      const result = await execute([pip, "list", "--format=json"]);
+      const result = await execute([pip, "list", "--format=json"], { timeout: 120_000 });
       if (result.exitCode !== 0 || !result.stdout) return [];
       try {
         return JSON.parse(result.stdout).map((pkg: any) => ({ name: pkg.name, version: pkg.version }));

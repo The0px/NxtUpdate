@@ -1,6 +1,6 @@
 {
   "name": "nxtupdate",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Universal package updater for macOS - auto-detects and updates everything",
   "type": "module",
   "bin": {
@@ -47,7 +47,7 @@
   },
   "overrides": {
     "shell-quote": "1.11.0",
-    "ws": "8.21.1"
+    "ws": "8.23.1"
   },
   "dependencies": {
     "@inquirer/prompts": "^8.3.2",

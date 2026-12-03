@@ -3,7 +3,7 @@ import { checkbox, confirm } from "@inquirer/prompts";
 import { scanOutdated } from "../detectors/index.ts";
 import { setNoSudo } from "../detectors/macos.ts";
 import { logger } from "../ui/logger.ts";
-import { showUpdateNotice } from "../ui/banner.ts";
+import { offerSelfUpdate } from "../ui/banner.ts";
 import { glyphs, managerIcon, paint } from "../ui/theme.ts";
 import { checkForUpdate } from "../utils/version.ts";
 import { sanitizeLine } from "../utils/sanitize.ts";
@@ -53,7 +53,7 @@ export async function updateCommand(options: CliOptions) {
     if (skipped.length > 0 || unverified.length > 0) logger.info("No actionable updates.\n");
     else logger.success("Everything is already up to date!\n");
     const updateInfo = await updateInfoPromise;
-    if (updateInfo?.hasUpdate) showUpdateNotice(updateInfo);
+    await offerSelfUpdate(updateInfo, { yes: options.yes, dryRun: options.dryRun });
     return;
   }
 
@@ -146,5 +146,5 @@ export async function updateCommand(options: CliOptions) {
 
   console.log("");
   const updateInfo = await updateInfoPromise;
-  if (updateInfo?.hasUpdate) showUpdateNotice(updateInfo);
+  await offerSelfUpdate(updateInfo, { yes: options.yes, dryRun: options.dryRun });
 }

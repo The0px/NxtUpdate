@@ -1,8 +1,9 @@
-import { lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { accessSync, constants, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import type {
   ClaimedPackage,
+  ManagerCategory,
   InstalledPackage,
   OutdatedPackage,
   PackageManager,
@@ -10,8 +11,8 @@ import type {
   UpdateResult,
 } from "../types.ts";
 import { exec } from "../../utils/exec.ts";
-import { fetchLatestVersion } from "./latest.ts";
-import { AGENTS, type AgentDefinition } from "./catalog.ts";
+import { fetchLatestVersion, fetchText } from "./latest.ts";
+import { AGENTS, DEV_TOOLS, type AgentDefinition } from "./catalog.ts";
 import { METHOD_LABEL, resolveInstallMethod, type InstallMethod } from "./install-method.ts";
 import { isVersionNewer } from "../../utils/version.ts";
 import { assertSafePackageNames, extractVersion, type PackageKind } from "../../utils/validate.ts";
@@ -32,7 +33,6 @@ export interface DetectedAgent {
   unverified?: boolean;
 }
 
-const MANAGER_NAME = "AI agents";
 const UPDATE_TIMEOUT = 600_000;
 
 type Which = (bin: string) => string | null;
@@ -51,6 +51,15 @@ function findBinary(definition: AgentDefinition, which: Which): { binPath: strin
     return { binPath, realPath };
   }
   return null;
+}
+
+function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isWorldWritable(path: string): boolean {
@@ -81,7 +90,7 @@ export function versionFromPath(realPath: string, method: InstallMethod): string
     const match = realPath.match(new RegExp(`/${root}/[^/]+/([^/]+)/`));
     return match?.[1] ? extractVersion(match[1]) : null;
   }
-  if (method.kind === "npm" || method.kind === "bun" || method.kind === "pnpm" || method.kind === "yarn") {
+  if (method.kind === "npm" || method.kind === "bun" || method.kind === "pnpm" || method.kind === "yarn" || method.kind === "volta") {
     return readPackageVersion(realPath, method.name);
   }
   const versioned = realPath.match(/\/versions\/([^/]+)(?:\/|$)/);
@@ -103,7 +112,9 @@ async function readVersion(binPath: string, realPath: string, method: InstallMet
 // Seule une installation native exécute le binaire détecté : c'est là qu'un fichier modifiable par tous est dangereux.
 function blockedReason(definition: AgentDefinition, method: InstallMethod, realPath: string): string | undefined {
   if (method.kind !== "native") return undefined;
-  if (!definition.selfUpdate) return definition.manualHint ?? "no official updater for this install";
+  if (!definition.selfUpdate && !definition.installer) return definition.manualHint ?? "no official updater for this install";
+  // Le script officiel installe à son emplacement par défaut : ailleurs, il créerait une seconde copie.
+  if (!definition.selfUpdate && !definition.nativeHint?.test(realPath)) return definition.manualHint ?? "not installed at the official location";
   if (isWorldWritable(realPath)) return "binary is world-writable; refusing to run it";
   if (isWorldWritable(dirname(realPath))) return "install directory is world-writable; refusing to run it";
   return undefined;
@@ -114,12 +125,13 @@ function warningFor(method: InstallMethod, realPath: string): string | undefined
   return `binary is world-writable, consider: chmod o-w "${realPath}"`;
 }
 
-function packageFamily(method: InstallMethod): "npm" | "pypi" | "brew" | null {
+function packageFamily(method: InstallMethod): "npm" | "pypi" | "brew" | "composer" | null {
   switch (method.kind) {
     case "brew-cask":
     case "brew-formula": return "brew";
     case "uv":
     case "pipx": return "pypi";
+    case "composer": return "composer";
     case "native": return null;
     default: return "npm";
   }
@@ -168,11 +180,46 @@ function packageKind(method: InstallMethod): PackageKind | null {
     case "npm":
     case "bun":
     case "pnpm":
-    case "yarn": return "npm";
+    case "yarn":
+    case "volta": return "npm";
     case "uv":
     case "pipx": return "pypi";
+    case "composer": return "composer";
     case "native": return null;
   }
+}
+
+/** Préfixe npm qui contient le paquet : plusieurs Node (nvm, Homebrew, préfixe perso) peuvent coexister. */
+function npmPrefix(realPath: string): string | null {
+  const index = realPath.lastIndexOf("/lib/node_modules/");
+  return index > 0 ? realPath.slice(0, index) : null;
+}
+
+/** npm du même préfixe s'il existe, sinon celui du PATH forcé sur ce préfixe. */
+function npmInvocation(realPath: string, args: string[]): string[] {
+  const prefix = npmPrefix(realPath);
+  if (!prefix) return ["npm", ...args];
+  const sibling = join(prefix, "bin", "npm");
+  if (isExecutable(sibling) && !isWorldWritable(sibling)) return [sibling, ...args];
+  return ["npm", ...args.slice(0, -1), "--prefix", prefix, ...args.slice(-1)];
+}
+
+/** Dossier BUN_INSTALL qui contient le paquet global, pour que bun écrive au même endroit. */
+export function bunHome(realPath: string): string | null {
+  const index = realPath.lastIndexOf("/install/global/");
+  return index > 0 ? realPath.slice(0, index) : null;
+}
+
+function bunInvocation(realPath: string, args: string[]): string[] {
+  const home = bunHome(realPath);
+  const sibling = home ? join(home, "bin", "bun") : null;
+  return [sibling && isExecutable(sibling) && !isWorldWritable(sibling) ? sibling : "bun", ...args];
+}
+
+function packageEnv(agent: DetectedAgent): Record<string, string> | undefined {
+  const home = agent.method.kind === "bun" ? bunHome(agent.realPath) : null;
+  // BUN_INSTALL_GLOBAL_DIR prime sur bunfig.toml : bun écrit exactement dans le dossier détecté.
+  return home ? { BUN_INSTALL: home, BUN_INSTALL_GLOBAL_DIR: join(home, "install", "global") } : undefined;
 }
 
 export function updateCommand(agent: DetectedAgent): string[] {
@@ -183,12 +230,15 @@ export function updateCommand(agent: DetectedAgent): string[] {
   switch (method.kind) {
     case "brew-cask": return ["brew", "upgrade", "--cask", method.name];
     case "brew-formula": return ["brew", "upgrade", method.name];
-    case "npm": return ["npm", "install", "-g", `${method.name}@latest`];
-    case "bun": return ["bun", "add", "-g", `${method.name}@latest`];
+    case "npm": return npmInvocation(agent.realPath, ["install", "-g", `${method.name}@latest`]);
+    case "bun": return bunInvocation(agent.realPath, ["add", "-g", `${method.name}@latest`]);
     case "pnpm": return ["pnpm", "add", "-g", `${method.name}@latest`];
     case "yarn": return ["yarn", "global", "add", `${method.name}@latest`];
+    case "volta": return ["volta", "install", `${method.name}@latest`];
     case "uv": return ["uv", "tool", "upgrade", method.name];
     case "pipx": return ["pipx", "upgrade", method.name];
+    // Sans contrainte, Composer choisit la dernière version stable et met à jour la contrainte globale.
+    case "composer": return ["composer", "global", "require", "--no-interaction", method.name];
     case "native": {
       if (!agent.definition.selfUpdate) throw new Error(agent.blocked ?? "No updater available");
       // Chemin absolu : on relance exactement le binaire détecté, pas un homonyme du PATH.
@@ -205,12 +255,14 @@ export function uninstallCommand(agent: DetectedAgent): string[] {
   switch (method.kind) {
     case "brew-cask": return ["brew", "uninstall", "--cask", method.name];
     case "brew-formula": return ["brew", "uninstall", method.name];
-    case "npm": return ["npm", "uninstall", "-g", method.name];
-    case "bun": return ["bun", "remove", "-g", method.name];
+    case "npm": return npmInvocation(agent.realPath, ["uninstall", "-g", method.name]);
+    case "bun": return bunInvocation(agent.realPath, ["remove", "-g", method.name]);
     case "pnpm": return ["pnpm", "remove", "-g", method.name];
     case "yarn": return ["yarn", "global", "remove", method.name];
+    case "volta": return ["volta", "uninstall", method.name];
     case "uv": return ["uv", "tool", "uninstall", method.name];
     case "pipx": return ["pipx", "uninstall", method.name];
+    case "composer": return ["composer", "global", "remove", "--no-interaction", method.name];
     case "native": {
       const spec = agent.definition.nativeUninstall;
       if (!spec || !("args" in spec)) throw new Error(NO_UNINSTALLER);
@@ -253,18 +305,42 @@ export function removalPaths(agent: DetectedAgent, documented: string[], home = 
     if (!isInside(safeTarget, realHome) || safeTarget === realHome) throw new Error(`refusing to remove ${target} outside the home folder`);
     resolved.push(safeTarget);
   }
-  const ownsBinary = resolved.some((path) => {
+  // Un lien documenté (ex. ~/.local/bin/agent) peut appartenir à un autre outil : on ne le retire que s'il mène à cette installation.
+  const owned = resolved.filter((path) => {
+    if (!lstatSync(path).isSymbolicLink()) return true;
+    try {
+      const target = realpathSync(path);
+      return target === agent.realPath
+        || resolved.some((other) => other !== path && !lstatSync(other).isSymbolicLink() && isInside(target, other));
+    } catch {
+      return false;
+    }
+  });
+  const ownsBinary = owned.some((path) => {
     const real = lstatSync(path).isSymbolicLink() ? path : realpathSync(path);
     return isInside(agent.realPath, real);
   });
-  const ownsCommand = resolved.some((path) => path === join(realpathSync(dirname(agent.binPath)), basename(agent.binPath)));
+  const ownsCommand = owned.some((path) => path === join(realpathSync(dirname(agent.binPath)), basename(agent.binPath)));
   if (!ownsBinary || !ownsCommand) throw new Error(`${agent.definition.name} is not installed at its documented location`);
-  return resolved;
+  return owned;
 }
 
 export type RemovalPlan =
-  | { kind: "exec"; command: string[] }
-  | { kind: "remove"; paths: string[] };
+  | { kind: "exec"; command: string[]; env?: Record<string, string> }
+  | { kind: "remove"; paths: string[] }
+  /** Script d'installation officiel, téléchargé en HTTPS puis lancé avec `sh`. */
+  | { kind: "script"; url: string; env?: Record<string, string> };
+
+export function updatePlan(agent: DetectedAgent): RemovalPlan {
+  if (agent.blocked) throw new Error(agent.blocked);
+  const { definition, method } = agent;
+  if (method.kind === "native" && !definition.selfUpdate && definition.installer) {
+    assertRunnable(agent);
+    return { kind: "script", url: definition.installer.url, env: definition.installer.env };
+  }
+  const env = method.kind === "native" ? definition.selfUpdateEnv : packageEnv(agent);
+  return { kind: "exec", command: updateCommand(agent), env };
+}
 
 export function uninstallPlan(agent: DetectedAgent, home = homedir()): RemovalPlan {
   const spec = agent.definition.nativeUninstall;
@@ -272,7 +348,25 @@ export function uninstallPlan(agent: DetectedAgent, home = homedir()): RemovalPl
     assertRunnable(agent);
     return { kind: "remove", paths: removalPaths(agent, spec.paths, home) };
   }
-  return { kind: "exec", command: uninstallCommand(agent) };
+  return { kind: "exec", command: uninstallCommand(agent), env: packageEnv(agent) };
+}
+
+const MAX_SCRIPT = 1024 * 1024;
+
+/** Télécharge le script dans un dossier privé puis l'exécute : rien n'est lancé si le téléchargement est incomplet. */
+async function runScript(url: string, env: Record<string, string> | undefined, onLine?: ProgressReporter) {
+  const script = await fetchText(url, "text/plain");
+  if (!script || !script.startsWith("#!") || script.length > MAX_SCRIPT) {
+    return { stdout: "", stderr: `could not download a valid installer from ${url}`, exitCode: 1 };
+  }
+  const dir = mkdtempSync(join(tmpdir(), "nxtupdate-"));
+  try {
+    const file = join(dir, "install.sh");
+    writeFileSync(file, script, { mode: 0o600 });
+    return await exec(["/bin/sh", file], { env, onLine, timeout: UPDATE_TIMEOUT });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function tildify(path: string, home = homedir()): string {
@@ -289,14 +383,18 @@ function tildify(path: string, home = homedir()): string {
   return path;
 }
 
-function displayCommand(agent: DetectedAgent, command: string[]): string {
-  return [command[0] === agent.binPath ? agent.definition.bins[0] : command[0], ...command.slice(1)].join(" ");
+function displayCommand(agent: DetectedAgent, command: string[], home: string): string {
+  const [bin = "", ...args] = command;
+  const shown = bin === agent.binPath ? agent.definition.bins[0] : bin.includes("/") ? basename(bin) : bin;
+  return [shown, ...args.map((arg) => arg.startsWith("/") ? tildify(arg, home) : arg)].join(" ");
 }
 
 export function describePlan(agent: DetectedAgent, plan: RemovalPlan, home = homedir()): string {
-  return plan.kind === "exec"
-    ? displayCommand(agent, plan.command)
-    : `remove ${plan.paths.map((path) => tildify(path, home)).join(", ")}`;
+  switch (plan.kind) {
+    case "exec": return displayCommand(agent, plan.command, home);
+    case "script": return `curl -fsSL ${plan.url} | sh`;
+    case "remove": return `remove ${plan.paths.map((path) => tildify(path, home)).join(", ")}`;
+  }
 }
 
 function claimFor(method: InstallMethod): ClaimedPackage[] {
@@ -310,6 +408,8 @@ function claimFor(method: InstallMethod): ClaimedPackage[] {
     case "pnpm":
     case "yarn":
     case "bun": return [{ manager: "node", name: method.name }];
+    case "uv": return [{ manager: "uv", name: method.name }];
+    case "composer": return [{ manager: "composer", name: method.name }];
     default: return [];
   }
 }
@@ -319,7 +419,26 @@ export type AiAgentsManager = PackageManager & {
   agents(): Promise<DetectedAgent[]>;
 };
 
+interface CatalogIdentity {
+  name: string;
+  command: string;
+  icon: string;
+  category: ManagerCategory;
+}
+
+const AI_IDENTITY: CatalogIdentity = { name: "AI agents", command: "ai", icon: "✦", category: "ai" };
+const DEV_TOOLS_IDENTITY: CatalogIdentity = { name: "Dev tools", command: "tools", icon: "⚒", category: "packages" };
+
 export function createAiAgentsManager(dependencies: AgentDetectionDependencies = {}): AiAgentsManager {
+  return createCatalogManager(AI_IDENTITY, { definitions: AGENTS, ...dependencies });
+}
+
+export function createDevToolsManager(dependencies: AgentDetectionDependencies = {}): AiAgentsManager {
+  return createCatalogManager(DEV_TOOLS_IDENTITY, { definitions: DEV_TOOLS, ...dependencies });
+}
+
+function createCatalogManager(identity: CatalogIdentity, dependencies: AgentDetectionDependencies): AiAgentsManager {
+  const MANAGER_NAME = identity.name;
   const home = dependencies.home ?? homedir();
   let detection: Promise<DetectedAgent[]> | undefined;
   let detected: DetectedAgent[] = [];
@@ -357,12 +476,7 @@ export function createAiAgentsManager(dependencies: AgentDetectionDependencies =
       const label = agent.definition.name;
       let plan: RemovalPlan;
       try {
-        if (action === "update") {
-          if (agent.blocked) throw new Error(agent.blocked);
-          plan = { kind: "exec", command: updateCommand(agent) };
-        } else {
-          plan = uninstallPlan(agent, home);
-        }
+        plan = action === "update" ? updatePlan(agent) : uninstallPlan(agent, home);
       } catch (error) {
         fail(label, error instanceof Error ? error.message : String(error));
         continue;
@@ -380,7 +494,9 @@ export function createAiAgentsManager(dependencies: AgentDetectionDependencies =
         continue;
       }
 
-      const result = await exec(plan.command, { onLine: onProgress, timeout: UPDATE_TIMEOUT });
+      const result = plan.kind === "script"
+        ? await runScript(plan.url, plan.env, onProgress)
+        : await exec(plan.command, { env: plan.env, onLine: onProgress, timeout: UPDATE_TIMEOUT });
       if (result.stdout) outputs.push(result.stdout);
       if (result.exitCode !== 0) fail(label, result.stderr || result.stdout || `exit code ${result.exitCode}`);
     }
@@ -396,10 +512,7 @@ export function createAiAgentsManager(dependencies: AgentDetectionDependencies =
   };
 
   return {
-    name: MANAGER_NAME,
-    command: "ai",
-    icon: "✦",
-    category: "ai",
+    ...identity,
     agents,
 
     async detect() {
@@ -410,7 +523,8 @@ export function createAiAgentsManager(dependencies: AgentDetectionDependencies =
       const list = await agents();
       const checks = await Promise.all(list.map(async (agent): Promise<OutdatedPackage | null> => {
         if (agent.blocked) return null;
-        const latest = await fetchLatestVersion(agent.method, agent.definition.latest);
+        // Un binaire dont l'identité n'est pas prouvée n'est jamais lancé pour lire sa version distante.
+        const latest = await fetchLatestVersion(agent.method, agent.definition.latest, agent.unverified ? undefined : agent.binPath);
         const base = {
           name: agent.definition.name,
           path: agent.realPath,
@@ -453,3 +567,4 @@ export function createAiAgentsManager(dependencies: AgentDetectionDependencies =
 }
 
 export const aiAgents = createAiAgentsManager();
+export const devTools = createDevToolsManager();

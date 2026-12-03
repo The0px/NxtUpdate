@@ -1,9 +1,11 @@
 import { Box, Text, useApp, render } from "ink";
 import { useEffect, useState } from "react";
-import { aiAgents, detectInstalled, scanInstalled, scanOutdated } from "../detectors/index.ts";
+import { detectAndScanOutdated, detectInstalled, getAllDetectors, scanInstalled } from "../detectors/index.ts";
+import type { AiAgentsManager } from "../detectors/ai-agents/index.ts";
 import type { DetectedAgent } from "../detectors/ai-agents/index.ts";
 import { METHOD_LABEL } from "../detectors/ai-agents/install-method.ts";
 import { checkForUpdate } from "../utils/version.ts";
+import { describeSelfUpdate, selfUpdateManager, selfUpdatePlan } from "../utils/self-update.ts";
 import { colors, glyphs, managerIcon, mixColor } from "../ui/theme.ts";
 import { MainMenu } from "./main-menu.tsx";
 import { UpdateScreen } from "./update.tsx";
@@ -80,15 +82,18 @@ function ScanScreen({ onComplete }: { onComplete: (data: ManagerData[]) => void 
 
   useEffect(() => {
     void (async () => {
-      const [all, foundAgents] = await Promise.all([detectInstalled(), aiAgents.agents()]);
-      setDetected(all);
-      setAgents(foundAgents);
-      setStatus(`Checking ${all.length} source(s) for updates`);
-      setProgress({ current: 0, total: all.length });
-
-      const results = await scanOutdated(all, () => {
-        setProgress((previous) => ({ ...previous, current: previous.current + 1 }));
-      });
+      setProgress({ current: 0, total: getAllDetectors().length });
+      // Chaque gestionnaire enchaîne détection puis recherche, sans attendre les autres.
+      const results = await detectAndScanOutdated(
+        (manager) => {
+          setDetected((previous) => [...previous, manager]);
+          if (manager.category === "ai" && "agents" in manager) {
+            void (manager as AiAgentsManager).agents().then(setAgents);
+          }
+          setStatus("Checking for updates");
+        },
+        () => setProgress((previous) => ({ ...previous, current: previous.current + 1 })),
+      );
       onComplete(results.map(({ manager, items }) => ({ manager, outdated: items })));
     })();
   }, []);
@@ -174,6 +179,7 @@ export function App({ options, startScreen = "scan" }: AppProps) {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [menuSelection, setMenuSelection] = useState(0);
   const [selectScope, setSelectScope] = useState<"all" | "ai">("all");
+  const [selfPlan] = useState(() => selfUpdatePlan());
 
   useEffect(() => {
     let active = true;
@@ -235,6 +241,14 @@ export function App({ options, startScreen = "scan" }: AppProps) {
         onUninstall={() => setScreen("uninstall-scan")}
         onViewList={() => setScreen("list")}
         onViewMoleTip={() => setScreen("mole-tip")}
+        onUpdateSelf={updateInfo?.hasUpdate && selfPlan ? () => {
+          const manager = selfUpdateManager(updateInfo, selfPlan);
+          void manager.listOutdated().then((outdated) => {
+            setSelectedForUpdate([{ manager, outdated }]);
+            setScreen("update");
+          });
+        } : undefined}
+        selfUpdateCommand={selfPlan ? describeSelfUpdate(selfPlan) : undefined}
       />
     );
   }
@@ -250,6 +264,7 @@ export function App({ options, startScreen = "scan" }: AppProps) {
             const succeeded = new Map(
               updated.map((result) => [result.managerName, new Set(result.pkgNames)])
             );
+            if (succeeded.has("NxtUpdate")) setUpdateInfo(null);
             setManagers((previous) => previous.map((manager) => ({
               ...manager,
               outdated: manager.outdated.filter(

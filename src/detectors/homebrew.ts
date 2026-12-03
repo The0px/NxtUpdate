@@ -2,6 +2,18 @@ import type { PackageManager, OutdatedPackage, InstalledPackage, UpdateResult, P
 import { exec, isInstalled } from "../utils/exec.ts";
 import { assertSafePackageNames } from "../utils/validate.ts";
 
+// Les lectures ne doivent jamais déclencher un `brew update` implicite, lent et réseau.
+const READ_ENV = { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1" };
+const LIST_TIMEOUT = 60_000;
+const CASK = " (cask)";
+
+function splitCasks(packages: string[]): { casks: string[]; formulae: string[] } {
+  return {
+    casks: packages.filter((name) => name.endsWith(CASK)).map((name) => name.slice(0, -CASK.length)),
+    formulae: packages.filter((name) => !name.endsWith(CASK)),
+  };
+}
+
 export const homebrew: PackageManager = {
   name: "Homebrew",
   command: "brew",
@@ -13,7 +25,7 @@ export const homebrew: PackageManager = {
   },
 
   async listOutdated(): Promise<OutdatedPackage[]> {
-    const result = await exec(["brew", "outdated", "--json"]);
+    const result = await exec(["brew", "outdated", "--json=v2"], { env: READ_ENV, timeout: LIST_TIMEOUT });
     if (result.exitCode !== 0 || !result.stdout) return [];
     try {
       const data = JSON.parse(result.stdout);
@@ -33,12 +45,24 @@ export const homebrew: PackageManager = {
   },
 
   async listInstalled(): Promise<InstalledPackage[]> {
-    const result = await exec(["brew", "list", "--versions"]);
-    if (result.exitCode !== 0 || !result.stdout) return [];
-    return result.stdout.split("\n").filter(l => l.trim()).map(line => {
-      const parts = line.split(" ");
-      return { name: parts[0]!, version: parts[1] ?? "?" };
-    });
+    const [formulae, casks] = await Promise.all([
+      exec(["brew", "list", "--formula", "--versions"], { env: READ_ENV, timeout: LIST_TIMEOUT }),
+      exec(["brew", "list", "--cask", "--versions"], { env: READ_ENV, timeout: LIST_TIMEOUT }),
+    ]);
+    const parse = (stdout: string, suffix: string): InstalledPackage[] =>
+      stdout.split("\n").filter((line) => line.trim()).map((line) => {
+        const [name = "?", version = "?"] = line.trim().split(/\s+/);
+        return {
+          name: `${name}${suffix}`,
+          version,
+          method: suffix ? "brew cask" : "brew",
+          detail: `brew uninstall ${suffix ? "--cask " : ""}${name}`,
+        };
+      });
+    return [
+      ...(formulae.exitCode === 0 ? parse(formulae.stdout, "") : []),
+      ...(casks.exitCode === 0 ? parse(casks.stdout, CASK) : []),
+    ];
   },
 
   async update(dryRun = false, packages?: string[], onProgress?: ProgressReporter): Promise<UpdateResult> {
@@ -55,8 +79,7 @@ export const homebrew: PackageManager = {
       return { manager: "Homebrew", success: result.exitCode === 0, updated: 0, output: result.stdout, error: result.exitCode !== 0 ? result.stderr : undefined };
     }
 
-    const casks = packages.filter(p => p.endsWith(" (cask)")).map(p => p.replace(" (cask)", ""));
-    const formulae = packages.filter(p => !p.endsWith(" (cask)"));
+    const { casks, formulae } = splitCasks(packages);
     assertSafePackageNames("brew", [...casks, ...formulae]);
 
     let success = true;
@@ -84,10 +107,30 @@ export const homebrew: PackageManager = {
 
   async uninstall(dryRun = false, packages?: string[], onProgress?: ProgressReporter): Promise<UpdateResult> {
     if (!packages?.length) return { manager: "Homebrew", success: true, updated: 0, output: "Nothing to uninstall" };
+    // Les casks portent le suffixe « (cask) » à l'affichage : `brew uninstall` doit recevoir le vrai nom, avec --cask.
+    const { casks, formulae } = splitCasks(packages);
+    assertSafePackageNames("brew", [...casks, ...formulae]);
     if (dryRun) return { manager: "Homebrew", success: true, updated: packages.length, output: "dry run" };
-    assertSafePackageNames("brew", packages);
-    onProgress?.(`Removing ${packages.length} Homebrew package(s)…`);
-    const result = await exec(["brew", "uninstall", ...packages], { onLine: onProgress });
-    return { manager: "Homebrew", success: result.exitCode === 0, updated: packages.length, output: result.stdout, error: result.exitCode !== 0 ? result.stderr : undefined };
+    const outputs: string[] = [];
+    const errors: string[] = [];
+    const failed: string[] = [];
+    for (const [names, args] of [[formulae, ["--formula"]], [casks, ["--cask"]]] as const) {
+      if (!names.length) continue;
+      onProgress?.(`Removing ${names.length} Homebrew ${args[0] === "--cask" ? "cask" : "formula"}(s)…`);
+      const result = await exec(["brew", "uninstall", ...args, ...names], { onLine: onProgress, env: { HOMEBREW_NO_ENV_HINTS: "1" } });
+      if (result.stdout) outputs.push(result.stdout);
+      if (result.exitCode !== 0) {
+        errors.push(result.stderr || result.stdout || `exit code ${result.exitCode}`);
+        failed.push(...names.map((name) => args[0] === "--cask" ? `${name}${CASK}` : name));
+      }
+    }
+    return {
+      manager: "Homebrew",
+      success: errors.length === 0,
+      updated: packages.length - failed.length,
+      output: outputs.join("\n"),
+      error: errors.length ? errors.join("\n") : undefined,
+      failedPackages: failed,
+    };
   },
 };

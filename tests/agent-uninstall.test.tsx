@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -50,16 +50,35 @@ describe("agent uninstall", () => {
 
     expect(command("vibe")).toEqual(["uv", "tool", "uninstall", "mistral-vibe"]);
     expect(command("codex")).toEqual(["brew", "uninstall", "--cask", "codex"]);
-    expect(command("copilot")).toEqual(["npm", "uninstall", "-g", "@github/copilot"]);
+    // Aucun npm dans ce préfixe : celui du PATH est forcé sur le préfixe qui contient le paquet.
+    expect(command("copilot")).toEqual(["npm", "uninstall", "-g", "--prefix", join(realpathSync(home), "npm"), "@github/copilot"]);
+  });
+
+  test("uses the npm and bun that own the install, not whichever comes first in PATH", async () => {
+    const home = fakeHome();
+    const copilot = join(home, "nvm/lib/node_modules/@github/copilot/npm-loader.js");
+    const opencode = join(home, ".bun/install/global/node_modules/@opencode/cli/bin/opencode");
+    [copilot, opencode, join(home, "nvm/bin/npm"), join(home, ".bun/bin/bun")].forEach(executable);
+    const bins: Record<string, string> = { copilot, opencode };
+    const agents = await detectAgents({ which: (bin) => bins[bin] ?? null });
+    const byId = (id: string) => agents.find((agent) => agent.definition.id === id)!;
+
+    const real = realpathSync(home);
+    expect(uninstallCommand(byId("copilot"))).toEqual([join(real, "nvm/bin/npm"), "uninstall", "-g", "@github/copilot"]);
+    expect(uninstallPlan(byId("opencode"), home)).toEqual({
+      kind: "exec",
+      command: [join(real, ".bun/bin/bun"), "remove", "-g", "@opencode/cli"],
+      env: { BUN_INSTALL: join(real, ".bun"), BUN_INSTALL_GLOBAL_DIR: join(real, ".bun/install/global") },
+    });
   });
 
   test("runs OpenCode's documented uninstaller by absolute path and blocks undocumented natives", async () => {
     const home = fakeHome();
     const opencode = join(home, ".opencode/bin/opencode");
-    const cursor = join(home, ".local/share/cursor-agent/versions/2026.11.13-abc1234/cursor-agent");
+    const kiro = join(home, ".kiro/bin/kiro-cli");
     executable(opencode);
-    executable(cursor);
-    const bins: Record<string, string> = { opencode, "cursor-agent": cursor };
+    executable(kiro);
+    const bins: Record<string, string> = { opencode, "kiro-cli": kiro };
     const manager = createAiAgentsManager({ which: (bin) => bins[bin] ?? null, home });
 
     const agents = await manager.agents();
@@ -68,10 +87,28 @@ describe("agent uninstall", () => {
 
     const installed = await manager.listInstalled();
     expect(installed.find((pkg) => pkg.name === "OpenCode")?.detail).toBe("opencode uninstall --force --keep-config --keep-data");
-    expect(installed.find((pkg) => pkg.name === "Cursor CLI")?.blocked).toContain("no documented uninstaller");
+    expect(installed.find((pkg) => pkg.name === "Kiro CLI")?.blocked).toContain("no documented uninstaller");
 
+    const result = await manager.uninstall(false, ["Kiro CLI"]);
+    expect(result.failedPackages).toEqual(["Kiro CLI"]);
+  });
+
+  test("removes Cursor's links only when they point to Cursor", async () => {
+    const home = fakeHome();
+    const real = join(home, ".local/share/cursor-agent/versions/2026.11.13-abc1234/cursor-agent");
+    executable(real);
+    symlinkSync(real, join(home, ".local/bin/cursor-agent"));
+    const other = join(home, "other/agent");
+    executable(other);
+    symlinkSync(other, join(home, ".local/bin/agent"));
+    const manager = createAiAgentsManager({ which: (bin) => bin === "cursor-agent" ? join(home, ".local/bin/cursor-agent") : null, home });
+
+    const installed = await manager.listInstalled();
+    expect(installed[0]?.detail).toBe("remove ~/.local/bin/cursor-agent, ~/.local/share/cursor-agent");
     const result = await manager.uninstall(false, ["Cursor CLI"]);
-    expect(result.failedPackages).toEqual(["Cursor CLI"]);
+    expect(result.success).toBe(true);
+    expect(existsSync(join(home, ".local/share/cursor-agent"))).toBe(false);
+    expect(existsSync(join(home, ".local/bin/agent"))).toBe(true);
   });
 
   test("removes only the documented Claude Code paths, and nothing in dry run", async () => {

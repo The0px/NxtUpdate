@@ -1,4 +1,6 @@
-export const VERSION = "1.1.0";
+import { isSafeVersion } from "./validate.ts";
+
+export const VERSION = "1.2.0";
 
 export interface UpdateInfo {
   current: string;
@@ -45,7 +47,9 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
       headers: { "User-Agent": `nxtupdate/${VERSION}` },
     });
     if (!res.ok) return null;
-    const { version: latest } = await res.json() as { version: string };
+    const { version: latest } = await res.json() as { version?: unknown };
+    // La version est affichée dans le terminal : une réponse altérée ne doit rien y injecter.
+    if (typeof latest !== "string" || !isSafeVersion(latest)) return null;
     return { current: VERSION, latest, hasUpdate: isVersionNewer(latest, VERSION) };
   } catch {
     return null;
