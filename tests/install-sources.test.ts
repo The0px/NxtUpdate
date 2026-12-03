@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveInstallMethod } from "../src/detectors/ai-agents/install-method.ts";
 import { createDevToolsManager, describePlan, uninstallPlan, updatePlan } from "../src/detectors/ai-agents/index.ts";
-import { fetchText } from "../src/detectors/ai-agents/latest.ts";
+import { isHttpsUrl } from "../src/detectors/ai-agents/latest.ts";
 import { createComposerManager, parseComposerJson } from "../src/detectors/composer.ts";
 import { createNodeManager } from "../src/detectors/node.ts";
 import { selfUpdatePlan } from "../src/utils/self-update.ts";
@@ -42,6 +42,13 @@ describe("install method resolution", () => {
     expect(isSafePackageName("composer", "--dev")).toBe(false);
     expect(isSafePackageName("composer", "laravel/installer --dev")).toBe(false);
     expect(isSafePackageName("composer", "Laravel/Installer")).toBe(false);
+    expect(isSafePackageName("composer", "symfony/polyfill-php80")).toBe(true);
+    expect(isSafePackageName("composer", "vendor/a--b")).toBe(true);
+    expect(isSafePackageName("composer", "vendor/a---b")).toBe(false);
+    // Entrée piégée pour l'ancienne regex : doit être rejetée immédiatement.
+    const started = performance.now();
+    expect(isSafePackageName("composer", `0/${"0".repeat(200)}!`)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(50);
   });
 });
 
@@ -189,7 +196,10 @@ describe("NxtUpdate self-update", () => {
 });
 
 describe("network hardening", () => {
-  test("refuses plain HTTP downloads", async () => {
-    expect(await fetchText("http://laravel.com/install.sh")).toBeNull();
+  test("accepts only HTTPS for downloads and redirects", () => {
+    expect(isHttpsUrl("https://laravel.com/install.sh")).toBe(true);
+    expect(isHttpsUrl("http://laravel.com/install.sh")).toBe(false);
+    expect(isHttpsUrl("file:///etc/passwd")).toBe(false);
+    expect(isHttpsUrl("not a url")).toBe(false);
   });
 });

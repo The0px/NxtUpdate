@@ -7,8 +7,17 @@ import { extractVersion, isSafePackageName, isSafeVersion } from "../../utils/va
 const FETCH_TIMEOUT = 5_000;
 const MAX_BODY = 8 * 1024 * 1024;
 
+/** Seul HTTPS est accepté : une réponse en clair pourrait être modifiée en chemin. */
+export function isHttpsUrl(url: string): boolean {
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchText(url: string, accept = "application/json"): Promise<string | null> {
-  if (!url.startsWith("https://")) return null;
+  if (!isHttpsUrl(url)) return null;
   try {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(FETCH_TIMEOUT),
@@ -16,7 +25,7 @@ export async function fetchText(url: string, accept = "application/json"): Promi
       headers: { "User-Agent": `nxtupdate/${VERSION}`, Accept: accept },
     });
     // Une redirection vers http:// rendrait la réponse modifiable en chemin.
-    if (!response.ok || !response.url.startsWith("https://")) return null;
+    if (!response.ok || !isHttpsUrl(response.url)) return null;
     const length = Number(response.headers.get("content-length") ?? 0);
     if (length > MAX_BODY) return null;
     const text = await response.text();
