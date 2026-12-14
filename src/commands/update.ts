@@ -1,7 +1,6 @@
 import ora from "ora";
 import { checkbox, confirm } from "@inquirer/prompts";
 import { scanOutdated } from "../detectors/index.ts";
-import { setNoSudo } from "../detectors/macos.ts";
 import { logger } from "../ui/logger.ts";
 import { offerSelfUpdate } from "../ui/banner.ts";
 import { glyphs, managerIcon, paint } from "../ui/theme.ts";
@@ -13,7 +12,6 @@ import type { CliOptions, UpdateResult, PackageManager, OutdatedPackage } from "
 const label = (pm: PackageManager) => `${managerIcon(pm)} ${pm.name}`;
 
 export async function updateCommand(options: CliOptions) {
-  setNoSudo(Boolean(options.noSudo));
   const updateInfoPromise = checkForUpdate();
 
   let managers = await resolveManagers(options.only);
@@ -29,10 +27,12 @@ export async function updateCommand(options: CliOptions) {
 
   const outdatedMap = new Map<PackageManager, OutdatedPackage[]>();
   const unverified: { pm: PackageManager; pkg: OutdatedPackage }[] = [];
+  const notices: OutdatedPackage[] = [];
   for (const { manager, items } of scans) {
     // Une version distante non vérifiée n'est jamais mise à jour sans passer par le TUI.
-    outdatedMap.set(manager, items.filter((pkg) => !pkg.uncertain));
-    for (const pkg of items.filter((item) => item.uncertain)) unverified.push({ pm: manager, pkg });
+    outdatedMap.set(manager, items.filter((pkg) => !pkg.uncertain && !pkg.blocked));
+    for (const pkg of items.filter((item) => item.uncertain && !item.blocked)) unverified.push({ pm: manager, pkg });
+    notices.push(...items.filter((item) => item.blocked));
   }
 
   const withOutdated = managers.filter((pm) => (outdatedMap.get(pm)?.length ?? 0) > 0);
@@ -49,8 +49,17 @@ export async function updateCommand(options: CliOptions) {
     console.log("");
   }
 
+  if (notices.length > 0) {
+    logger.info(`${notices.length} update(s) to install yourself:`);
+    for (const pkg of notices) {
+      logger.dim(`  · ${pkg.name}: ${pkg.blocked}`);
+      if (pkg.detail) logger.dim(`    ${pkg.detail}`);
+    }
+    console.log("");
+  }
+
   if (withOutdated.length === 0) {
-    if (skipped.length > 0 || unverified.length > 0) logger.info("No actionable updates.\n");
+    if (skipped.length > 0 || unverified.length > 0 || notices.length > 0) logger.info("No actionable updates.\n");
     else logger.success("Everything is already up to date!\n");
     const updateInfo = await updateInfoPromise;
     await offerSelfUpdate(updateInfo, { yes: options.yes, dryRun: options.dryRun });

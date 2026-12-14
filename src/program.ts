@@ -1,4 +1,4 @@
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { setIconSet } from "./ui/theme.ts";
 import { VERSION } from "./utils/version.ts";
 import type { CliOptions } from "./detectors/types.ts";
@@ -35,8 +35,9 @@ function collectOptions(command: Command): RawOptions {
 function withSharedOptions(command: Command, { mouse = false } = {}): Command {
   command
     .option("-d, --dry-run", "Show what would change without modifying anything")
-    .option("--no-sudo", "Skip updates that require sudo")
-    .option("--icons <set>", "Icon set: emoji, nerd or ascii");
+    .option("--icons <set>", "Icon set: emoji, nerd or ascii")
+    // Plus rien ne passe par sudo : l'option reste acceptée pour ne pas casser les scripts existants.
+    .addOption(new Option("--no-sudo").hideHelp());
   if (mouse) {
     command.option("--no-mouse", "Disable mouse support (keeps native text selection)");
     command.option("--no-animation", "Disable interface animations");

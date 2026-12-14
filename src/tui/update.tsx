@@ -3,7 +3,6 @@ import Spinner from "ink-spinner";
 import { useEffect, useRef, useState } from "react";
 import type { ManagerData } from "./app.tsx";
 import type { CliOptions } from "../detectors/types.ts";
-import { setNoSudo } from "../detectors/macos.ts";
 import { getVersionDelta } from "../utils/version.ts";
 import { sanitizeLine } from "../utils/sanitize.ts";
 import { colors, glyphs, managerIcon, mixColor } from "../ui/theme.ts";
@@ -84,10 +83,6 @@ export function UpdateScreen({
   const [finished, setFinished] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [managerActivity, setManagerActivity] = useState<Record<number, string>>({});
-
-  useEffect(() => {
-    setNoSudo(Boolean(options.noSudo));
-  }, [options.noSudo]);
 
   useEffect(() => {
     if (finished) return;

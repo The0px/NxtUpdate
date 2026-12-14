@@ -1,6 +1,7 @@
-import { Box, useStdin, type DOMElement } from "ink";
+import { Box, useApp, useStdin, useStdout, type DOMElement } from "ink";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -51,7 +52,11 @@ interface Target {
 interface Registry {
   targets: Set<Target>;
   wheel: Set<(direction: -1 | 1) => void>;
+  quitting: boolean;
 }
+
+/** Temps laissé au terminal pour livrer les événements déjà partis avant l'arrêt du suivi de la souris. */
+export const MOUSE_DRAIN_MS = 80;
 
 const MouseContext = createContext<Registry | null>(null);
 
@@ -87,7 +92,7 @@ function hitTest(targets: Iterable<Target>, x: number, y: number): Target | unde
 }
 
 export function MouseProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
-  const registry = useRef<Registry>({ targets: new Set(), wheel: new Set() }).current;
+  const registry = useRef<Registry>({ targets: new Set(), wheel: new Set(), quitting: false }).current;
   const { internal_eventEmitter: events, isRawModeSupported, setRawMode } = useStdin();
 
   useEffect(() => {
@@ -96,7 +101,7 @@ export function MouseProvider({ enabled, children }: { enabled: boolean; childre
     let hovered: Target | undefined;
     const onInput = (data: string) => {
       const event = parseMouse(data);
-      if (!event || event.release) return;
+      if (!event || event.release || registry.quitting) return;
       if (event.button === "move") {
         // Le terminal envoie un événement par cellule : on ne prévient que lorsque la cible change.
         const target = hitTest([...registry.targets].filter((entry) => entry.hoverable()), event.x, event.y);
@@ -121,6 +126,23 @@ export function MouseProvider({ enabled, children }: { enabled: boolean; childre
   }, [enabled, events, isRawModeSupported, setRawMode, registry]);
 
   return <MouseContext.Provider value={enabled ? registry : null}>{children}</MouseContext.Provider>;
+}
+
+/**
+ * Quitte proprement : le suivi de la souris est coupé tant que le terminal est encore en mode brut.
+ * Sinon les mouvements envoyés juste avant la sortie arrivent en mode normal et s'affichent comme `[<35;12;4M`.
+ */
+export function useQuit(): () => void {
+  const { exit } = useApp();
+  const { stdout } = useStdout();
+  const registry = useContext(MouseContext);
+  return useCallback(() => {
+    if (!registry) return exit();
+    if (registry.quitting) return;
+    registry.quitting = true;
+    stdout.write(MOUSE_OFF);
+    setTimeout(() => exit(), MOUSE_DRAIN_MS);
+  }, [exit, registry, stdout]);
 }
 
 export interface PointerHandlers {

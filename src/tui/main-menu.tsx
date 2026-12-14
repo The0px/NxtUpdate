@@ -1,4 +1,4 @@
-import { Box, Text, useApp } from "ink";
+import { Box, Text } from "ink";
 import { useEffect } from "react";
 import type { ManagerData } from "./app.tsx";
 import type { CliOptions } from "../detectors/types.ts";
@@ -9,7 +9,7 @@ import { KeyHints } from "./key-hints.tsx";
 import { useTerminalSize } from "./use-terminal-size.ts";
 import { useKeys } from "./use-keys.ts";
 import { orderByCategory } from "./use-list-nav.ts";
-import { Clickable } from "./mouse.tsx";
+import { Clickable, useQuit } from "./mouse.tsx";
 import { useReveal } from "./motion.ts";
 import { DeltaTag, Header, Row, SectionLabel, Tag } from "./ui.tsx";
 
@@ -72,7 +72,7 @@ export function MainMenu({
     .filter((item) => item.action !== "self" || onUpdateSelf)
     .map((item) => item.action === "self" && selfUpdateCommand ? { ...item, hint: `Runs ${selfUpdateCommand}` } : item);
   const g = glyphs();
-  const { exit } = useApp();
+  const exit = useQuit();
   const { columns, rows } = useTerminalSize();
   const compact = columns < 96 || rows < 28;
   const ordered = orderByCategory(managers);

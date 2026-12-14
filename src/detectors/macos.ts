@@ -1,15 +1,39 @@
-import type { PackageManager, OutdatedPackage, InstalledPackage, UpdateResult, ProgressReporter } from "./types.ts";
+import type { PackageManager, OutdatedPackage, InstalledPackage, UpdateResult } from "./types.ts";
 import { exec } from "../utils/exec.ts";
-import { runSudo } from "../utils/sudo.ts";
 import { assertSafePackageNames } from "../utils/validate.ts";
 import { accessSync, constants } from "node:fs";
 
 const SOFTWAREUPDATE = "/usr/sbin/softwareupdate";
 
-let noSudoGlobal = false;
+/** Panneau Mise à jour de logiciels des Réglages Système. */
+export const SOFTWARE_UPDATE_URL = "x-apple.systempreferences:com.apple.Software-Update-Settings.extension";
+// Une mise à jour système peut redémarrer le Mac et demande le mot de passe : elle se fait depuis les Réglages, jamais d'ici.
+export const SYSTEM_UPDATE_HINT = "Install it from System Settings > General > Software Update";
 
-export function setNoSudo(value: boolean) {
-  noSudoGlobal = value;
+/** Lit `softwareupdate --list` : chaque mise à jour est listée mais jamais installable depuis NxtUpdate. */
+export function parseSoftwareUpdates(output: string): OutdatedPackage[] {
+  const notice = (name: string): OutdatedPackage => ({
+    name,
+    current: "installed",
+    latest: "available",
+    blocked: SYSTEM_UPDATE_HINT,
+    detail: `open "${SOFTWARE_UPDATE_URL}"`,
+    settingsUrl: SOFTWARE_UPDATE_URL,
+  });
+  const labels = [...output.matchAll(/\*\s+Label:\s*(.+)/g)].map((match) => match[1]!.trim());
+  if (labels.length) return labels.map(notice);
+  return [...output.matchAll(/-\s+(.+)/g)]
+    .map((match) => match[1]!.trim())
+    .filter((name) => !name.includes("No new software available"))
+    .map(notice);
+}
+
+/** Seuls les panneaux des Réglages Système s'ouvrent : `open` lancerait n'importe quelle URL ou application. */
+export async function openSettings(url: string): Promise<boolean> {
+  if (!url.startsWith("x-apple.systempreferences:")) return false;
+  assertSafePackageNames("softwareupdate", [url]);
+  const result = await exec(["/usr/bin/open", url], { timeout: 10_000 });
+  return result.exitCode === 0;
 }
 
 export const macos: PackageManager = {
@@ -29,44 +53,16 @@ export const macos: PackageManager = {
 
   async listOutdated(): Promise<OutdatedPackage[]> {
     // `--no-scan` lit le dernier contrôle fait par macOS (quotidien) : quelques dixièmes de seconde au lieu d'un scan réseau.
-    // L'installation, elle, refait un scan complet.
     const result = await exec([SOFTWAREUPDATE, "--list", "--no-scan"], { timeout: 60_000 });
-    const output = result.stdout + "\n" + result.stderr;
-    const updates: OutdatedPackage[] = [];
-    const labelRegex = /\*\s+Label:\s*(.+)/g;
-    let match: RegExpExecArray | null;
-    while ((match = labelRegex.exec(output)) !== null) {
-      updates.push({ name: match[1]!.trim(), current: "pending", latest: "available" });
-    }
-    if (updates.length === 0) {
-      const titleRegex = /-\s+(.+)/g;
-      while ((match = titleRegex.exec(output)) !== null) {
-        const name = match[1]!.trim();
-        if (!name.includes("No new software available")) {
-          updates.push({ name, current: "pending", latest: "available" });
-        }
-      }
-    }
-    return updates;
+    return parseSoftwareUpdates(`${result.stdout}\n${result.stderr}`);
   },
 
   async listInstalled(): Promise<InstalledPackage[]> {
-    // macOS system updates don't have an "installed list" concept
     return [];
   },
 
-  async update(dryRun = false, packages?: string[], onProgress?: ProgressReporter): Promise<UpdateResult> {
-    assertSafePackageNames("softwareupdate", packages ?? []);
-    if (noSudoGlobal) {
-      return { manager: "macOS System", success: false, updated: 0, output: "", error: "Skipped: macOS updates need sudo and --no-sudo is set" };
-    }
-    if (dryRun) return { manager: "macOS System", success: true, updated: packages?.length ?? 0, output: "dry run" };
-    const cmd = packages && packages.length > 0
-      ? [SOFTWAREUPDATE, "--install", ...packages]
-      : [SOFTWAREUPDATE, "--install", "--all"];
-    onProgress?.(`Downloading and installing ${packages?.length ?? "all"} macOS update(s)…`);
-    const result = await runSudo(cmd, { onLine: onProgress });
-    return { manager: "macOS System", success: result.exitCode === 0, updated: packages?.length ?? 0, output: result.stdout, error: result.exitCode !== 0 ? result.stderr : undefined };
+  async update(): Promise<UpdateResult> {
+    return { manager: "macOS System", success: false, updated: 0, output: "", error: SYSTEM_UPDATE_HINT };
   },
 
   async uninstall(): Promise<UpdateResult> {
