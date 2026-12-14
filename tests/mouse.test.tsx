@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PassThrough } from "node:stream";
 import { render } from "ink";
 import { MainMenu } from "../src/tui/main-menu.tsx";
-import { MouseProvider } from "../src/tui/mouse.tsx";
+import { MOUSE_DRAIN_MS, MOUSE_OFF, MouseProvider } from "../src/tui/mouse.tsx";
 import type { PackageManager } from "../src/detectors/types.ts";
 
 function fakeTerminal(columns = 80, rows = 24) {
@@ -71,6 +71,50 @@ describe("mouse support", () => {
       stdin.write("\u001b[<0;1;1M");
       await Bun.sleep(30);
       expect(agentsOpened).toBe(1);
+    } finally {
+      instance.unmount();
+      instance.cleanup();
+    }
+  });
+
+  test("quitting turns mouse tracking off while the terminal is still raw, then exits", async () => {
+    const { stdout, stdin } = fakeTerminal();
+    let output = "";
+    let rawWhenMouseOff: boolean | undefined;
+    stdout.on("data", (chunk) => {
+      const text = chunk.toString();
+      if (text.includes(MOUSE_OFF) && rawWhenMouseOff === undefined) rawWhenMouseOff = (stdin as unknown as { isRaw: boolean }).isRaw;
+      output += text;
+    });
+    let exited = false;
+    const instance = render(
+      <MouseProvider enabled>
+        <MainMenu
+          managers={[{ manager: ai, outdated: [] }]}
+          options={{}}
+          updateInfo={null}
+          selected={0}
+          onSelectionChange={() => {}}
+          onStartUpdate={() => {}}
+          onUpdateAgents={() => {}}
+          onUninstall={() => {}}
+          onViewList={() => {}}
+          onViewMoleTip={() => {}}
+        />
+      </MouseProvider>,
+      { stdout, stdin, debug: true, patchConsole: false },
+    );
+    void instance.waitUntilExit().then(() => { exited = true; });
+
+    try {
+      await Bun.sleep(30);
+      stdin.write("q");
+      await Bun.sleep(10);
+      expect(output).toContain(MOUSE_OFF);
+      expect(rawWhenMouseOff).toBe(true);
+      expect(exited).toBe(false);
+      await Bun.sleep(MOUSE_DRAIN_MS + 40);
+      expect(exited).toBe(true);
     } finally {
       instance.unmount();
       instance.cleanup();

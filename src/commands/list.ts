@@ -64,6 +64,7 @@ export async function listCommand(options: CliOptions = {}) {
       const method = pkg.method ? paint.muted(`  ${pkg.method}`) : "";
       console.log(`  ${paint.muted("·")} ${pkg.name} ${paint.muted(pkg.current)} ${paint.warning(g.arrow)} ${latest}${method}`);
       if (pkg.path) console.log(`    ${paint.muted(pkg.path)}`);
+      if (pkg.blocked) console.log(`    ${paint.warning(pkg.blocked)}${pkg.detail ? paint.muted(`: ${pkg.detail}`) : ""}`);
     }
     console.log("");
     totalOutdated += outdated.length;

@@ -1,4 +1,4 @@
-import { Box, Text, useApp, render } from "ink";
+import { Box, Text, render } from "ink";
 import { useEffect, useState } from "react";
 import { detectAndScanOutdated, detectInstalled, getAllDetectors, scanInstalled } from "../detectors/index.ts";
 import type { AiAgentsManager } from "../detectors/ai-agents/index.ts";
@@ -14,7 +14,7 @@ import { SelectPackagesScreen } from "./select-packages.tsx";
 import { ProgressBar } from "./progress-bar.tsx";
 import { MoleTipScreen } from "./mole-tip.tsx";
 import { ConfirmUninstallScreen } from "./confirm-action.tsx";
-import { MOUSE_OFF, MOUSE_ON, MouseProvider } from "./mouse.tsx";
+import { MOUSE_OFF, MOUSE_ON, MouseProvider, useQuit } from "./mouse.tsx";
 import { useKeys } from "./use-keys.ts";
 import { Header, SectionLabel, Tag } from "./ui.tsx";
 import { orderByCategory } from "./use-list-nav.ts";
@@ -170,7 +170,7 @@ function UninstallScanScreen({
 }
 
 export function App({ options, startScreen = "scan" }: AppProps) {
-  const { exit } = useApp();
+  const exit = useQuit();
   const [screen, setScreen] = useState<Screen>(startScreen);
   const [managers, setManagers] = useState<ManagerData[]>([]);
   const [installedManagers, setInstalledManagers] = useState<InstalledManagerData[]>([]);

@@ -64,7 +64,7 @@ export async function pypiLatest(name: string): Promise<string | null> {
   return safe(data?.info?.version);
 }
 
-async function githubLatest(repo: string): Promise<string | null> {
+export async function githubLatest(repo: string): Promise<string | null> {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return null;
   const data = await fetchJson<{ tag_name?: unknown }>(`https://api.github.com/repos/${repo}/releases/latest`);
   return typeof data?.tag_name === "string" ? extractVersion(data.tag_name) : null;
@@ -166,6 +166,7 @@ export async function fetchLatestVersion(method: InstallMethod, source?: LatestS
     case "github": return githubLatest(source.repo);
     case "packagist": return packagistLatest(source.package);
     case "cursor": return cursorLatest();
+    case "text": return safe((await fetchText(source.url, "text/plain"))?.trim());
     case "cua-driver": return cuaDriverLatest(binPath);
     default: return null;
   }

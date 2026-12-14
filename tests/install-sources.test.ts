@@ -111,6 +111,7 @@ describe("Composer global packages", () => {
     const calls: string[][] = [];
     const manager = createComposerManager({
       hasComposer: () => true,
+      composerPath: () => null,
       execute: async (command) => {
         calls.push(command);
         return command.includes("outdated")

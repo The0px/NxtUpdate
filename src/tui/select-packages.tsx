@@ -11,6 +11,7 @@ import { useKeys } from "./use-keys.ts";
 import { orderByCategory, useListNav } from "./use-list-nav.ts";
 import { Clickable } from "./mouse.tsx";
 import { Check, DeltaTag, Header, Row, SectionLabel, Tag } from "./ui.tsx";
+import { openSettings } from "../detectors/macos.ts";
 
 interface Props {
   managers: ManagerData[];
@@ -212,6 +213,7 @@ export function SelectPackagesScreen({
       return onBack();
     }
     if (input === "a") return selectAll();
+    if (input === "o" && item?.type === "package" && item.pkg.settingsUrl) return void openSettings(item.pkg.settingsUrl);
     if (key.rightArrow && item?.type === "header") {
       if (!expanded.has(item.managerIdx)) {
         toggleExpanded(item.managerIdx);
@@ -314,7 +316,11 @@ export function SelectPackagesScreen({
               key={`p-${item.managerIdx}-${item.pkgIdx}`}
               active={active}
               onHover={focus(index)}
-              onClick={() => { nav.moveTo(index); togglePackage(keyOf(item.managerIdx, item.pkgIdx)); }}
+              onClick={() => {
+                nav.moveTo(index);
+                if (item.pkg.settingsUrl) void openSettings(item.pkg.settingsUrl);
+                else togglePackage(keyOf(item.managerIdx, item.pkgIdx));
+              }}
               marginLeft={filterText ? 0 : 2}
             >
               <Text wrap="truncate-middle">
@@ -330,7 +336,9 @@ export function SelectPackagesScreen({
                 <DeltaTag delta={delta} />
               </Text>
               {active && blocked && (
-                <Text color={colors.warning} wrap="truncate-end">  {blocked}</Text>
+                <Text color={colors.warning} wrap="truncate-end">
+                  {"  "}{blocked}{item.pkg.settingsUrl ? <Text color={colors.textMuted}>  (o or click: open it)</Text> : null}
+                </Text>
               )}
               {active && !blocked && mode === "uninstall" && item.pkg.detail && (
                 <Text color={colors.textMuted} wrap="truncate-middle">  {item.pkg.detail}</Text>

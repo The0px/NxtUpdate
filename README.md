@@ -18,7 +18,7 @@ NxtUpdate detects every package manager installed on your Mac and updates them a
 - **Selective updates** — choose which managers or packages to update
 - **Dry-run mode** — preview what would change before touching anything
 - **Uninstall support** — remove AI agent CLIs and packages from any manager via the TUI
-- **macOS system updates** — includes `softwareupdate` (with sudo support)
+- **macOS system updates** — tells you when one is available and opens System Settings > Software Update; it never installs them itself
 - **Zero config** — just run `nxtupdate`
 
 ---
@@ -53,12 +53,15 @@ AI agents get their own category, shown above every other manager. NxtUpdate res
 | Continue CLI, Letta Code, Jules, iFlow CLI, CodeBuddy Code, Pi, Forge Code | `cn`, `letta`, `jules`, `iflow`, `codebuddy`, `pi`, `forge` | npm |
 | Aider, Kimi CLI, OpenHands CLI, gptme, LLM | `aider`, `kimi`, `openhands`, `gptme`, `llm` | PyPI |
 | Cua Driver | `cua-driver` | `cua-driver check-update` (official check, follows the stable/nightly channel); updated with `cua-driver update --apply` |
+| Lumo Code | `lumo` | `https://lumo.protondownload.com/code/latest/VERSION`; updated with `lumo update`, or `brew upgrade lumo` for the `protonlumo/tap` formula |
 | Kiro CLI | `kiro-cli` | detected only (no documented updater) |
 
 ### Dev tools
 
 | Tool | Command | Latest version from | Update |
 |---|---|---|---|
+| Bun | `bun` in `~/.bun/bin` | GitHub `oven-sh/bun` | `bun upgrade` (npm or Homebrew installs go through their manager) |
+| Deno | `deno` in `~/.deno/bin` | GitHub `denoland/deno` | `deno upgrade` (npm or Homebrew installs go through their manager) |
 | Laravel CLI (new, standalone) | `laravel` in `~/.laravel/bin` | GitHub `laravel/cli-releases` | reruns the official `https://laravel.com/install.sh` (what `laravel` itself does when it offers an update) |
 | Laravel installer (Composer) | `laravel` from `laravel/installer` | Packagist | `composer global require laravel/installer` |
 | Laravel Cloud CLI | `cloud` from `laravel/cloud-cli` | Packagist | `composer global require laravel/cloud-cli` |
@@ -85,13 +88,13 @@ Uninstall (TUI → **Uninstall**, AI agents listed first):
 
 | Manager | Icon | Command | Notes |
 |---|---|---|---|
-| Homebrew | 🍺 | `brew` | Formulae + Casks |
+| Homebrew | 🍺 | `brew` | Formulae + Casks, and Homebrew itself (`brew update`) when a newer release is tagged |
 | Node.js | 📦 | `npm` / `pnpm` / `yarn` / `bun` | Lists the globals of every installed manager and updates or removes each package with the manager that installed it; latest versions come from the npm registry in parallel |
 | Python | 🐍 | `pip3` / `pip` | Skips virtualenvs and externally managed environments |
 | uv | ⚡ | `uv` | Tools from `uv tool install` (`uv tool upgrade`), and uv itself with `uv self update` when installed with the standalone installer |
-| Composer | 🎼 | `composer` | Global packages (`composer global`), upgraded to the latest stable version |
-| Rust / Cargo | 🦀 | `cargo` | Requires `cargo-install-update` |
-| macOS System | 🍎 | `softwareupdate` | Lists the result of macOS's own daily check (`--no-scan`, instant); installing runs a full scan, with sudo |
+| Composer | 🎼 | `composer` | Global packages (`composer global`), upgraded to the latest stable version, and Composer itself with `composer self-update` when its phar is writable (a Homebrew Composer is updated by Homebrew) |
+| Rust / Cargo | 🦀 | `cargo` | Toolchains (`rustup update <toolchain>`) and rustup itself (`rustup self update`) from `rustup check`; crates require `cargo-install-update` |
+| macOS System | 🍎 | `softwareupdate` | Lists the result of macOS's own daily check (`--no-scan`, instant). Updates are shown but never installed: press `o` or click the row in the TUI to open System Settings > General > Software Update |
 
 ### Updating NxtUpdate itself
 
@@ -169,7 +172,6 @@ nxtupdate tui
 |---|---|
 | `--only <manager>` | Target one manager: `ai`, `tools`, `brew`, `node`, `pip3`, `uv`, `composer`, `cargo`, `softwareupdate` |
 | `-d, --dry-run` | Show what would be updated, make no changes |
-| `--no-sudo` | Skip updates that require sudo (macOS system) |
 | `-v, --verbose` | Show live updater output |
 | `-y, --yes` | Skip all confirmation prompts |
 | `--no-mouse` | Disable mouse support in the TUI |

@@ -27,7 +27,7 @@ NxtUpdate runs commands on your local machine (e.g. `brew upgrade`, `pip install
 - Arbitrary command execution beyond the intended scope
 - Running an AI agent updater against a binary that is not that agent, or running a downloaded installer script other than the official Laravel CLI installer (`https://laravel.com/install.sh`, HTTPS only, for a Laravel CLI in `~/.laravel/bin`)
 - Terminal escape sequences from package or registry data reaching the screen
-- Privilege escalation through the `sudo softwareupdate` step, or `--no-sudo` failing to skip it
+- Privilege escalation: NxtUpdate never runs `sudo`, and macOS system updates are only opened in System Settings
 - Supply chain issues in the published npm package
 
 ## Out of Scope

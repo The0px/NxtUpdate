@@ -4,6 +4,8 @@ export type LatestSource =
   | { type: "github"; repo: string }
   | { type: "packagist"; package: string }
   | { type: "cursor" }
+  /** Fichier texte HTTPS qui ne contient que le numéro de la dernière version. */
+  | { type: "text"; url: string }
   /** `cua-driver check-update --json` : la vérification officielle, qui suit le canal stable ou nightly choisi. */
   | { type: "cua-driver" };
 
@@ -120,11 +122,31 @@ export const AGENTS: AgentDefinition[] = [
   { id: "openhands", name: "OpenHands CLI", bins: ["openhands"], packages: { pypi: ["openhands"] }, latest: { type: "pypi", package: "openhands" } },
   { id: "gptme", name: "gptme", bins: ["gptme"], packages: { pypi: ["gptme"] }, latest: { type: "pypi", package: "gptme" } },
   { id: "llm", name: "LLM", bins: ["llm"], pathHint: /\/(?:uv\/tools|pipx\/venvs|Cellar)\/llm\//, packages: { pypi: ["llm"], brew: ["llm"] }, latest: { type: "pypi", package: "llm" } },
+  {
+    // Le cask Homebrew `lumo` est l'app de bureau : seule la formule du tap officiel est Lumo Code.
+    id: "lumo", name: "Lumo Code", bins: ["lumo"], pathHint: /^(?!.*\/Caskroom\/)/,
+    packages: { brew: ["lumo"] },
+    nativeHint: /\/\.local\/bin\/lumo$/, selfUpdate: ["update"],
+    latest: { type: "text", url: "https://lumo.protondownload.com/code/latest/VERSION" },
+  },
   { id: "kiro", name: "Kiro CLI", bins: ["kiro-cli"], manualHint: "no documented updater: rerun the official Kiro installer" },
 ];
 
 /** Outils de développement hors IA, gérés avec les mêmes règles que les agents. */
 export const DEV_TOOLS: AgentDefinition[] = [
+  {
+    // Installé par bun.sh/install dans ~/.bun/bin ; ailleurs (npm, Homebrew), son gestionnaire s'en charge.
+    id: "bun", name: "Bun", bins: ["bun"],
+    packages: { npm: ["bun"], brew: ["bun"] },
+    nativeHint: /\/\.bun\/bin\/bun$/, selfUpdate: ["upgrade"],
+    latest: { type: "github", repo: "oven-sh/bun" },
+  },
+  {
+    id: "deno", name: "Deno", bins: ["deno"],
+    packages: { npm: ["deno"], brew: ["deno"] },
+    nativeHint: /\/\.deno\/bin\/deno$/, selfUpdate: ["upgrade"],
+    latest: { type: "github", repo: "denoland/deno" },
+  },
   {
     // CLI Laravel en Rust, installé par laravel.com/install.sh (cargo-dist, sommes SHA-256 figées dans le script).
     // Son ancienne version Composer (laravel/installer) porte le même nom de commande.

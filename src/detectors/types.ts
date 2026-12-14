@@ -11,6 +11,8 @@ export interface OutdatedPackage {
   blocked?: string;
   /** Ce que l'action va réellement lancer ou supprimer, montré avant confirmation. */
   detail?: string;
+  /** Panneau des Réglages Système où installer soi-même une mise à jour bloquée. */
+  settingsUrl?: string;
 }
 
 export interface InstalledPackage {
